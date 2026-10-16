@@ -1,6 +1,7 @@
 package com.mrstream.ui
 
 import android.content.Intent
+import android.view.View
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -37,6 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,7 +71,10 @@ fun RoomScreen(
     onLeave: () -> Unit,
     onPickMovie: () -> Unit,
     onRetry: () -> Unit,
+    onQuality: (String) -> Unit,
+    onDismissQualityHint: () -> Unit,
 ) {
+    var controlsVisible by remember { mutableStateOf(true) }
     // The player stays at the same place in the tree in both layouts so it is never recreated.
     Column(
         modifier = Modifier
@@ -89,14 +97,32 @@ fun RoomScreen(
             },
         ) {
             if (ui.media != null) {
-                VideoPlayer(player, fullscreen, onFullscreen)
+                VideoPlayer(player, fullscreen, onFullscreen, onControlsVisible = { controlsVisible = it })
             } else {
                 EmptyPlayer(isHost = ui.isHost)
             }
             ui.playerError?.let { PlayerErrorOverlay(it, onRetry) }
+            if (fullscreen && ui.media != null) {
+                // In fullscreen the details are hidden, so quality lives on top of the video.
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .width(360.dp),
+                ) {
+                    AnimatedVisibility(visible = controlsVisible) {
+                        QualityButton(ui.media, ui.quality, onQuality, overVideo = true)
+                    }
+                    ui.qualityHint?.let { hint ->
+                        QualityHintBanner(hint, onAccept = { onQuality(hint) }, onDismiss = onDismissQualityHint)
+                    }
+                }
+            }
         }
         if (!fullscreen) {
-            RoomDetails(ui, onPickMovie)
+            RoomDetails(ui, onPickMovie, onQuality, onDismissQualityHint)
         }
     }
 }
@@ -166,7 +192,12 @@ private fun ConnectionPill(connection: ConnectionState) {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun VideoPlayer(player: Player, fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
+private fun VideoPlayer(
+    player: Player,
+    fullscreen: Boolean,
+    onFullscreen: (Boolean) -> Unit,
+    onControlsVisible: (Boolean) -> Unit,
+) {
     AndroidView(
         factory = { context ->
             PlayerView(context).apply {
@@ -177,6 +208,9 @@ private fun VideoPlayer(player: Player, fullscreen: Boolean, onFullscreen: (Bool
                 setShowSubtitleButton(true)
                 controllerShowTimeoutMs = 3_500
                 setFullscreenButtonClickListener { onFullscreen(it) }
+                setControllerVisibilityListener(
+                    PlayerView.ControllerVisibilityListener { visibility -> onControlsVisible(visibility == View.VISIBLE) },
+                )
             }
         },
         update = { view ->
@@ -222,7 +256,12 @@ private fun PlayerErrorOverlay(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun RoomDetails(ui: UiState, onPickMovie: () -> Unit) {
+private fun RoomDetails(
+    ui: UiState,
+    onPickMovie: () -> Unit,
+    onQuality: (String) -> Unit,
+    onDismissQualityHint: () -> Unit,
+) {
     val host = ui.members.firstOrNull { it.isHost }
     Column(
         verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -246,6 +285,14 @@ private fun RoomDetails(ui: UiState, onPickMovie: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            ui.media?.let { media ->
+                Spacer(Modifier.height(4.dp))
+                QualityButton(media, ui.quality, onQuality)
+            }
+        }
+
+        ui.qualityHint?.let { hint ->
+            QualityHintBanner(hint, onAccept = { onQuality(hint) }, onDismiss = onDismissQualityHint)
         }
 
         AnimatedVisibility(visible = ui.roomState.waitingFor.isNotEmpty()) {

@@ -1,3 +1,5 @@
+import { QUALITY_ORDER, QUALITY_PRESETS } from '../quality.js';
+
 const CLIENT_VERSION = '0.1.0';
 const DEVICE_ID = 'mr-stream-server';
 
@@ -83,8 +85,16 @@ export class JellyfinSource {
     }));
   }
 
-  deviceProfile() {
-    const { maxBitrate, videoCodecs, audioCodecs } = this.config;
+  /** Bitrate and width limits for a quality level; "original" is only capped by the server config. */
+  limits(quality) {
+    const preset = QUALITY_PRESETS[quality];
+    if (!preset) return { maxBitrate: this.config.maxBitrate, maxWidth: null };
+    return { maxBitrate: Math.min(preset.maxBitrate, this.config.maxBitrate), maxWidth: preset.maxWidth };
+  }
+
+  deviceProfile(quality = 'original') {
+    const { videoCodecs, audioCodecs } = this.config;
+    const { maxBitrate, maxWidth } = this.limits(quality);
     const textSubtitles = ['srt', 'subrip', 'vtt', 'ass', 'ssa'];
     return {
       Name: 'MR-Stream Android',
@@ -113,7 +123,16 @@ export class JellyfinSource {
         },
       ],
       ContainerProfiles: [],
-      CodecProfiles: [],
+      // A wider video than the chosen quality cannot be played as-is, and the
+      // transcode is scaled down to this width.
+      CodecProfiles: maxWidth
+        ? [
+            {
+              Type: 'Video',
+              Conditions: [{ Condition: 'LessThanEqual', Property: 'Width', Value: String(maxWidth), IsRequired: false }],
+            },
+          ]
+        : [],
       SubtitleProfiles: textSubtitles.map((format) => ({ Format: format, Method: 'External' })),
     };
   }
@@ -127,8 +146,9 @@ export class JellyfinSource {
   }
 
   /** Builds a playback URL for one room member. Every member gets its own play session. */
-  async resolve(itemId) {
+  async resolve(itemId, { quality = 'original' } = {}) {
     const { userId, token } = this.session ?? (await this.#login());
+    const { maxBitrate } = this.limits(quality);
     const res = await this.#request(
       `/Items/${encodeURIComponent(itemId)}/PlaybackInfo?userId=${encodeURIComponent(userId)}`,
       {
@@ -136,8 +156,8 @@ export class JellyfinSource {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           UserId: userId,
-          DeviceProfile: this.deviceProfile(),
-          MaxStreamingBitrate: this.config.maxBitrate,
+          DeviceProfile: this.deviceProfile(quality),
+          MaxStreamingBitrate: maxBitrate,
           EnableDirectPlay: true,
           EnableDirectStream: true,
           EnableTranscoding: true,
@@ -190,6 +210,8 @@ export class JellyfinSource {
       kind,
       subtitles,
       durationMs: source.RunTimeTicks ? Math.round(source.RunTimeTicks / 10_000) : null,
+      quality,
+      qualities: QUALITY_ORDER,
       release: () => this.#stopEncoding(playSessionId),
     };
   }

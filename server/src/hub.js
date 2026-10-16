@@ -1,4 +1,5 @@
 import { FailureLimiter, hashPassword, randomRoomId, randomToken, safeEqual } from './auth.js';
+import { normalizeQuality } from './quality.js';
 import { Room } from './room.js';
 
 const EMPTY_ROOM_TTL_MS = 30 * 60_000;
@@ -48,7 +49,7 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       return;
     }
     try {
-      const resolved = await library.resolve(media.id);
+      const resolved = await library.resolve(media.id, { quality: member.quality });
       if (room.mediaVersion !== version || !room.members.has(member.id)) {
         resolved.release?.();
         return;
@@ -64,6 +65,8 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
           kind: resolved.kind,
           subtitles: resolved.subtitles,
           durationMs: resolved.durationMs ?? media.durationMs,
+          quality: resolved.quality ?? 'original',
+          qualities: resolved.qualities ?? ['original'],
         },
       });
     } catch (err) {
@@ -74,8 +77,8 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
     }
   }
 
-  function enterRoom(ctx, room, name, isHost) {
-    const member = { id: String(nextMemberId++), name, isHost, send: ctx.send, session: null };
+  function enterRoom(ctx, room, name, isHost, quality) {
+    const member = { id: String(nextMemberId++), name, isHost, quality, send: ctx.send, session: null };
     room.addMember(member);
     ctx.room = room;
     ctx.member = room.members.get(member.id);
@@ -124,7 +127,7 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       const room = new Room({ id, password: hashPassword(password), hostToken: randomToken(), now });
       rooms.set(id, room);
       console.log(`[room ${id}] created by ${name}`);
-      enterRoom(ctx, room, name, true);
+      enterRoom(ctx, room, name, true, normalizeQuality(msg.quality));
     },
 
     join(ctx, msg) {
@@ -138,7 +141,7 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
         throw new ClientError('bad_credentials', 'Kode room atau password salah');
       }
       const isHost = typeof msg.hostToken === 'string' && safeEqual(msg.hostToken, room.hostToken);
-      enterRoom(ctx, room, name, isHost);
+      enterRoom(ctx, room, name, isHost, normalizeQuality(msg.quality));
     },
 
     async setMedia(ctx, msg) {
@@ -167,6 +170,21 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       if (msg.action === 'seek' && !Number.isFinite(position)) throw new ClientError('bad_request', 'Posisi tidak valid');
       room.control(msg.action, Number.isFinite(position) ? position : undefined);
       room.broadcastState();
+    },
+
+    /** Each member picks their own quality; only their own stream is rebuilt. */
+    async setQuality(ctx, msg) {
+      const { room, member } = ctx;
+      const quality = normalizeQuality(msg.quality);
+      if (quality === member.quality) return;
+      member.quality = quality;
+      if (!room.media) return;
+      // Reloading takes a moment; let the room wait for this member like after a seek.
+      if (room.setBuffering(member.id, true)) {
+        room.broadcastState();
+        room.broadcastMembers();
+      }
+      await sendMedia(room, member);
     },
 
     status(ctx, msg) {

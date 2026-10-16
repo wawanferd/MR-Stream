@@ -9,6 +9,7 @@ Play, pause, dan geser (seek) berlaku untuk semua orang di room.
   - **Opsi 2, Jellyfin di mini PC rumah**: film `.mp4/.mkv/.mov` diputar langsung. Kalau codec-nya tidak didukung HP, Jellyfin mengonversinya otomatis.
   - **Opsi 3, Cloudflare R2**: film disimpan di cloud dan diputar lewat link sementara (*presigned URL*).
 - **Menunggu yang buffering**: kalau satu HP masih memuat, semua otomatis menunggu lalu lanjut bersama.
+- **Pilihan kualitas per HP** (Asli / 1080p / 720p / 480p): misalnya kamu di WiFi rumah pakai *Asli*, pasangan pakai data seluler di *720p*. Posisi film tetap sama untuk semua.
 
 ## Arsitektur
 
@@ -93,10 +94,13 @@ R2 **tidak memungut biaya bandwidth keluar**. Yang dibayar hanya penyimpanan (ad
 4. Siapkan dan unggah film. R2 tidak bisa mengonversi sendiri, jadi konversi dulu:
    ```bash
    tools/prepare-video.sh "Film Saya (2024).mkv" siap-upload/
+   # atau sekalian buat versi kecil untuk pilihan kualitas:
+   tools/prepare-video.sh --variants 720p,480p "Film Saya (2024).mkv" siap-upload/
    rclone copy siap-upload/ r2:mr-stream/film/
    ```
    Skrip ini mempertahankan video H.264/HEVC tanpa encode ulang, mengubah audio AC3/DTS ke AAC, dan mengekstrak subtitle teks ke `.srt`.
    - Subtitle `Judul.id.srt` dan poster `Judul.jpg` yang diletakkan di samping filmnya akan otomatis terbaca.
+   - Versi `Judul.720p.mp4` / `Judul.480p.mp4` muncul sebagai pilihan kualitas, bukan film terpisah.
 
 ## 3. Install aplikasi
 
@@ -113,6 +117,21 @@ Izinkan "Install dari sumber tidak dikenal" kalau diminta.
 3. Mereka memilih **Gabung room**, lalu memasukkan kode dan password.
 4. Host menekan **Pilih film**. Play, pause, dan geser dari siapa pun akan berlaku untuk semua orang.
 5. Putar HP ke posisi miring atau tekan tombol fullscreen untuk layar penuh.
+6. Tekan **Kualitas** di bawah judul film (atau di pojok kanan atas saat layar penuh) untuk mengganti kualitas **di HP kamu saja**.
+   Kalau film sering tersendat, aplikasi akan menawarkan untuk menurunkan kualitas.
+
+### Pilihan kualitas
+
+| Pilihan | Batas | Kuota kira-kira | Dari Jellyfin | Dari R2 |
+|---|---|---|---|---|
+| Asli | – | sesuai file | file diputar apa adanya | file utama |
+| 1080p | 10 Mbps, lebar ≤ 1920 | ±4,5 GB/jam | dikonversi kalau file lebih besar | `Judul.1080p.mp4` |
+| 720p | 4 Mbps, lebar ≤ 1280 | ±1,8 GB/jam | dikonversi | `Judul.720p.mp4` |
+| 480p | 1,5 Mbps, lebar ≤ 854 | ±0,7 GB/jam | dikonversi | `Judul.480p.mp4` |
+
+Untuk Jellyfin, memilih kualitas di bawah *Asli* berarti mini PC meng-encode ulang **video**. Proses ini jauh lebih berat daripada hanya mengonversi audio,
+jadi sangat disarankan mengaktifkan *hardware acceleration* (lihat langkah 4 di setup Jellyfin).
+Untuk R2, hanya kualitas yang versinya sudah diunggah yang muncul di daftar.
 
 ## Catatan codec (POCO X6 Pro 5G & POCO X5 Pro 5G)
 
@@ -157,11 +176,12 @@ cd android && ./gradlew testDebugUnitTest assembleDebug
 | `{type:"setMedia", mediaId}` | Host memilih film |
 | `{type:"control", action:"play"\|"pause"\|"seek", position}` | Kontrol pemutaran |
 | `{type:"status", buffering}` | Lapor sedang memuat atau sudah siap |
+| `{type:"setQuality", quality}` | Ganti kualitas untuk HP ini saja (`original`, `1080p`, `720p`, `480p`). Juga bisa dikirim di `create`/`join` |
 
 | Dari server | Arti |
 |---|---|
 | `joined` | Berhasil masuk (`roomId`, `isHost`, `hostToken`) |
 | `state` | `{playing, paused, position, updatedAt, waitingFor}` |
-| `media` | Film dan link khusus untuk HP ini (`url`, `kind`, `subtitles`) |
+| `media` | Film dan link khusus untuk HP ini (`url`, `kind`, `subtitles`, `quality`, `qualities`) |
 | `members` | Daftar penonton dan status buffering mereka |
 | `pong` / `error` | Balasan ping, pesan error |

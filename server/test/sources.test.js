@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JellyfinSource } from '../src/sources/jellyfin.js';
-import { decodeKey, encodeKey, findSidecars, titleFromKey } from '../src/sources/r2.js';
+import { decodeKey, encodeKey, findSidecars, isVariant, pickVariant, titleFromKey } from '../src/sources/r2.js';
 
 function fakeJellyfin(playbackInfo) {
   const calls = [];
@@ -115,4 +115,37 @@ test('r2 helpers', () => {
       ['en', 'text/vtt'],
     ],
   );
+});
+
+test('jellyfin quality caps bitrate and width', async () => {
+  const { source, calls } = fakeJellyfin({
+    PlaySessionId: 'ps3',
+    MediaSources: [{ Id: 'ms1', SupportsDirectPlay: false, TranscodingUrl: '/videos/abc/master.m3u8?x=1', MediaStreams: [] }],
+  });
+  const media = await source.resolve('abc', { quality: '720p' });
+  assert.equal(media.quality, '720p');
+  assert.deepEqual(media.qualities, ['original', '1080p', '720p', '480p']);
+  const body = JSON.parse(calls.find((c) => c.url.includes('/PlaybackInfo')).init.body);
+  assert.equal(body.MaxStreamingBitrate, 4_000_000);
+  assert.equal(body.DeviceProfile.MaxStaticBitrate, 4_000_000);
+  assert.equal(body.DeviceProfile.CodecProfiles[0].Conditions[0].Value, '1280');
+
+  const original = source.deviceProfile('original');
+  assert.equal(original.MaxStreamingBitrate, 120_000_000);
+  assert.deepEqual(original.CodecProfiles, []);
+});
+
+test('r2 quality variants', () => {
+  const key = 'film/Dune.mp4';
+  const keys = [key, 'film/Dune.720p.mp4', 'film/Dune.480p.mp4', 'film/Dune.id.srt'];
+  assert.equal(isVariant('film/Dune.720p.mp4'), true);
+  assert.equal(isVariant(key), false);
+  const { variants, subtitles } = findSidecars(key, keys);
+  assert.deepEqual(variants, { '720p': 'film/Dune.720p.mp4', '480p': 'film/Dune.480p.mp4' });
+  assert.equal(subtitles.length, 1);
+  assert.deepEqual(pickVariant(key, variants, '720p'), { key: 'film/Dune.720p.mp4', quality: '720p' });
+  // No 1080p copy uploaded: fall back to the best lower one.
+  assert.deepEqual(pickVariant(key, variants, '1080p'), { key: 'film/Dune.720p.mp4', quality: '720p' });
+  assert.deepEqual(pickVariant(key, variants, 'original'), { key, quality: 'original' });
+  assert.deepEqual(pickVariant(key, {}, '480p'), { key, quality: 'original' });
 });

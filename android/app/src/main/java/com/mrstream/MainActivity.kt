@@ -116,6 +116,8 @@ private fun App(viewModel: MainViewModel) {
                     onLeave = viewModel::leaveRoom,
                     onPickMovie = viewModel::openLibrary,
                     onRetry = viewModel::retryPlayback,
+                    onQuality = viewModel::setQuality,
+                    onDismissQualityHint = viewModel::dismissQualityHint,
                 )
                 if (ui.showLibrary) {
                     LibraryScreen(

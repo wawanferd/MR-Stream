@@ -151,6 +151,13 @@ class SyncClient(
         },
     )
 
+    fun setQuality(quality: String) = send(
+        buildJsonObject {
+            put("type", "setQuality")
+            put("quality", quality)
+        },
+    )
+
     fun close() {
         closed = true
         pingJob?.cancel()

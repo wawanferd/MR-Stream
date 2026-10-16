@@ -14,6 +14,11 @@ class Prefs(context: Context) {
         get() = prefs.getString("display_name", "") ?: ""
         set(value) = prefs.edit().putString("display_name", value).apply()
 
+    /** Video quality this phone asks for; each member of a room chooses their own. */
+    var quality: String
+        get() = prefs.getString("quality", "original") ?: "original"
+        set(value) = prefs.edit().putString("quality", value).apply()
+
     /** Only needed by whoever creates rooms. */
     var accessCode: String
         get() = prefs.getString("access_code", "") ?: ""

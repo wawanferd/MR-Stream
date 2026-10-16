@@ -21,11 +21,13 @@ import com.mrstream.net.ConnectionState
 import com.mrstream.net.LibraryItem
 import com.mrstream.net.Media
 import com.mrstream.net.Member
+import com.mrstream.net.Quality
 import com.mrstream.net.RoomState
 import com.mrstream.net.ServerEvent
 import com.mrstream.net.SyncClient
 import com.mrstream.net.normalizeServerUrl
 import com.mrstream.sync.ClockSync
+import com.mrstream.sync.RebufferTracker
 import com.mrstream.sync.SyncMath
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -63,6 +65,10 @@ data class UiState(
     val showLibrary: Boolean = false,
     val library: LibraryUi = LibraryUi(),
     val fullscreen: Boolean = false,
+    /** Quality this phone asks for (the movie may be served lower, see [Media.quality]). */
+    val quality: String = Quality.ORIGINAL,
+    /** Suggested lower quality after repeated stalls, or null. */
+    val qualityHint: String? = null,
 )
 
 /**
@@ -80,6 +86,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             serverUrl = prefs.serverUrl,
             displayName = prefs.displayName,
             accessCode = prefs.accessCode,
+            quality = prefs.quality,
         ),
     )
     val ui: StateFlow<UiState> = _ui
@@ -108,6 +115,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         override fun seekToDefaultPosition(mediaItemIndex: Int) = userSeek(0)
         override fun seekBack() = userSeek((player.currentPosition - player.seekBackIncrement).coerceAtLeast(0))
         override fun seekForward() = userSeek(player.currentPosition + player.seekForwardIncrement)
+
+        // Playback speed belongs to the sync engine; hide it from the controls.
+        override fun getAvailableCommands(): Player.Commands =
+            super.getAvailableCommands().buildUpon().remove(Player.COMMAND_SET_SPEED_AND_PITCH).build()
+
+        override fun isCommandAvailable(command: Int): Boolean =
+            command != Player.COMMAND_SET_SPEED_AND_PITCH && super.isCommandAvailable(command)
     }
 
     private var sync: SyncClient? = null
@@ -126,11 +140,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var reportedBuffering: Boolean? = null
     private var bufferingReportJob: Job? = null
 
+    private val rebuffers = RebufferTracker()
+    private var lastPlaybackState = Player.STATE_IDLE
+
     init {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 updateBufferingReport()
                 if (playbackState == Player.STATE_READY) _ui.update { it.copy(playerError = null) }
+                if (playbackState == Player.STATE_BUFFERING && lastPlaybackState == Player.STATE_READY &&
+                    roomState?.playing == true
+                ) {
+                    onStall()
+                }
+                lastPlaybackState = playbackState
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -208,6 +231,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         put("password", roomPassword)
         put("name", prefs.displayName)
+        put("quality", prefs.quality)
     }
 
     fun leaveRoom() {
@@ -228,6 +252,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 playerError = null,
                 showLibrary = false,
                 fullscreen = false,
+                qualityHint = null,
                 connection = ConnectionState.Closed,
             )
         }
@@ -285,6 +310,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val previous = currentMedia
         currentMedia = media
         _ui.update { it.copy(media = media, playerError = null) }
+        if (previous?.id != media?.id) {
+            rebuffers.reset()
+            _ui.update { it.copy(qualityHint = null) }
+        }
         if (media == null) {
             player.stop()
             player.clearMediaItems()
@@ -292,7 +321,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Rejoining after a network hiccup sends the same movie again; a direct file
         // keeps working, so don't interrupt playback by reloading it.
-        if (previous?.id == media.id && media.kind == "progressive" && player.mediaItemCount > 0 &&
+        if (previous != null && previous.id == media.id && previous.quality == media.quality && media.kind == "progressive" &&
+            player.mediaItemCount > 0 &&
             player.playerError == null
         ) {
             // The server marked us as loading again; report that we are ready.
@@ -319,6 +349,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         val start = roomState?.let { SyncMath.targetPosition(it, clock.serverNow()) } ?: 0L
         reportedBuffering = null
+        rebuffers.expectBuffering(SystemClock.elapsedRealtime())
         player.setPlaybackSpeed(1f)
         player.playWhenReady = false
         player.setMediaItem(item, start)
@@ -353,7 +384,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val correction = SyncMath.correction(state, serverNow, player.currentPosition, player.playbackParameters.speed)
-        correction.seekTo?.let { player.seekTo(it) }
+        correction.seekTo?.let {
+            rebuffers.expectBuffering(SystemClock.elapsedRealtime())
+            player.seekTo(it)
+        }
         if (player.playWhenReady != correction.playWhenReady) player.playWhenReady = correction.playWhenReady
         if (player.playbackParameters.speed != correction.speed) player.setPlaybackSpeed(correction.speed)
     }
@@ -412,8 +446,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val duration = player.duration
         val target = if (duration != C.TIME_UNSET) positionMs.coerceIn(0, duration) else positionMs.coerceAtLeast(0)
         markLocalAction()
+        rebuffers.expectBuffering(SystemClock.elapsedRealtime())
         player.seekTo(target)
         sync?.sendControl("seek", target)
+    }
+
+    // ---- Quality (per phone) ----
+
+    fun setQuality(quality: String) {
+        prefs.quality = quality
+        rebuffers.reset()
+        _ui.update { it.copy(quality = quality, qualityHint = null) }
+        // The server answers with a new stream for this phone only; loadMedia reloads it in place.
+        sync?.setQuality(quality)
+    }
+
+    fun dismissQualityHint() = _ui.update { it.copy(qualityHint = null) }
+
+    private fun onStall() {
+        val media = currentMedia ?: return
+        if (!rebuffers.onStall(SystemClock.elapsedRealtime())) return
+        rebuffers.reset()
+        Quality.lower(media.quality, media.qualities)?.let { lower -> _ui.update { it.copy(qualityHint = lower) } }
     }
 
     // ---- Library (host) ----

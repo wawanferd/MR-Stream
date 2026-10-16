@@ -13,13 +13,15 @@ const fakeSource = {
     if (id !== '42') throw new Error('not found');
     return { title: 'Film Kita', durationMs: 7_200_000 };
   },
-  async resolve(id) {
+  async resolve(id, { quality }) {
     const session = Math.random().toString(36).slice(2);
     return {
-      url: `http://minipc:8096/Videos/${id}/stream?static=true&playSessionId=${session}`,
+      url: `http://minipc:8096/Videos/${id}/stream?static=true&playSessionId=${session}&q=${quality}`,
       kind: 'progressive',
       subtitles: [],
       durationMs: 7_200_000,
+      quality,
+      qualities: ['original', '1080p', '720p', '480p'],
       release: async () => released.push(session),
     };
   },
@@ -94,7 +96,7 @@ test('full watch-party flow', async () => {
   const guest = await connect();
   guest.send({ type: 'join', roomId: joined.roomId, password: 'bukan', name: 'Pasangan' });
   assert.equal((await guest.next('error')).code, 'bad_credentials');
-  guest.send({ type: 'join', roomId: joined.roomId.toLowerCase(), password: 'rahasia', name: 'Pasangan' });
+  guest.send({ type: 'join', roomId: joined.roomId.toLowerCase(), password: 'rahasia', name: 'Pasangan', quality: '720p' });
   const guestJoined = await guest.next('joined');
   assert.equal(guestJoined.isHost, false);
   assert.equal(guestJoined.hostToken, undefined);
@@ -107,6 +109,9 @@ test('full watch-party flow', async () => {
   const guestMedia = await guest.until('media', (m) => m.media);
   assert.equal(hostMedia.media.title, 'Film Kita');
   assert.notEqual(hostMedia.media.url, guestMedia.media.url, 'each member gets its own play session');
+  assert.equal(hostMedia.media.quality, 'original');
+  assert.equal(guestMedia.media.quality, '720p', 'quality from join is used');
+  assert.deepEqual(guestMedia.media.qualities, ['original', '1080p', '720p', '480p']);
 
   // Host presses play while the guest is still loading: room waits.
   host.send({ type: 'status', buffering: false });
@@ -122,6 +127,15 @@ test('full watch-party flow', async () => {
   guest.send({ type: 'control', action: 'seek', position: 85_000 });
   const seeked = await host.until('state', (m) => m.state.position === 85_000);
   assert.equal(seeked.state.playing, true);
+
+  // Guest switches to 480p: only the guest gets a new stream, and the room waits for it to reload.
+  guest.send({ type: 'setQuality', quality: '480p' });
+  const reloaded = await guest.until('media', (m) => m.media?.quality === '480p');
+  assert.match(reloaded.media.url, /q=480p/);
+  const waitingForReload = await host.until('state', (m) => m.state.waitingFor.includes('Pasangan'));
+  assert.equal(waitingForReload.state.playing, false);
+  guest.send({ type: 'status', buffering: false });
+  await host.until('state', (m) => m.state.playing);
 
   host.send({ type: 'ping', id: 7, clientTime: 123 });
   const pong = await host.next('pong');

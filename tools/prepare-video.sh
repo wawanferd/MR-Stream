@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 # Siapkan film untuk Cloudflare R2 (opsi 3), karena R2 tidak bisa mengonversi sendiri.
 #
-#   tools/prepare-video.sh "Film Saya (2024).mkv" [folder-output]
+#   tools/prepare-video.sh [--variants 720p,480p] "Film Saya (2024).mkv" [folder-output]
 #
 # Hasil:
 #   - <nama>.mp4   video H.264/HEVC asli (tanpa encode ulang kalau bisa) + audio AAC,
 #                  dengan "faststart" supaya bisa langsung diputar & di-seek dari R2.
 #   - <nama>.<bahasa>.srt  subtitle teks yang ada di dalam file (kalau ada).
+#   - <nama>.720p.mp4 dst. (dengan --variants) versi lebih kecil untuk pilihan
+#                  kualitas di aplikasi, misalnya saat menonton pakai data seluler.
 set -euo pipefail
 
+variants=""
+if [[ "${1:-}" == "--variants" ]]; then
+  variants="${2:-}"
+  shift 2
+fi
+
 if [[ $# -lt 1 ]]; then
-  echo "Pakai: $0 <file-video> [folder-output]" >&2
+  echo "Pakai: $0 [--variants 1080p,720p,480p] <file-video> [folder-output]" >&2
   exit 1
 fi
 
@@ -60,6 +68,22 @@ while IFS=, read -r stream_index codec lang; do
   esac
   index=$((index + 1))
 done < <(ffprobe -v error -select_streams s -show_entries stream=index,codec_name:stream_tags=language -of csv=p=0 "$input")
+
+# Versi kualitas lebih rendah: H.264 + AAC stereo, bitrate dibatasi supaya hemat kuota.
+for variant in ${variants//,/ }; do
+  case "$variant" in
+    1080p) height=1080 maxrate=10M ;;
+    720p) height=720 maxrate=4M ;;
+    480p) height=480 maxrate=1500k ;;
+    *) echo "Lewati varian tidak dikenal: $variant (pilih 1080p, 720p, 480p)" >&2; continue ;;
+  esac
+  target="$outdir/$name.$variant.mp4"
+  echo "Membuat $variant -> $target"
+  ffmpeg -nostdin -hide_banner -loglevel error -stats -y -i "$input" -map 0:v:0 -map "0:a:0?" \
+    -vf "scale=-2:'min($height,ih)'" -c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p \
+    -maxrate "$maxrate" -bufsize "$((${maxrate//[!0-9]/} * 2))${maxrate//[0-9]/}" \
+    -c:a aac -b:a 128k -ac 2 -movflags +faststart "$target"
+done
 
 echo "Selesai. Upload ke R2, contoh dengan rclone:"
 echo "  rclone copy \"$outdir\" r2:NAMA-BUCKET/film --include \"$name.*\""

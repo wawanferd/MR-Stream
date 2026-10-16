@@ -44,7 +44,34 @@ data class Media(
     val kind: String,
     val subtitles: List<Subtitle> = emptyList(),
     val durationMs: Long? = null,
+    /** Quality actually served to this phone (may be lower than asked if no such copy exists). */
+    val quality: String = Quality.ORIGINAL,
+    /** Qualities this movie can be switched to, best first. */
+    val qualities: List<String> = listOf(Quality.ORIGINAL),
 )
+
+object Quality {
+    const val ORIGINAL = "original"
+
+    /** Best first, same order as the server. */
+    val ALL = listOf(ORIGINAL, "1080p", "720p", "480p")
+
+    fun label(quality: String): String = if (quality == ORIGINAL) "Asli" else quality
+
+    fun description(quality: String): String = when (quality) {
+        ORIGINAL -> "Kualitas penuh · untuk WiFi cepat"
+        "1080p" -> "±10 Mbps · ±4,5 GB/jam"
+        "720p" -> "±4 Mbps · ±1,8 GB/jam"
+        "480p" -> "±1,5 Mbps · ±0,7 GB/jam"
+        else -> ""
+    }
+
+    /** The next lower quality this movie offers, or null if already at the lowest. */
+    fun lower(current: String, available: List<String>): String? {
+        val index = ALL.indexOf(current)
+        return ALL.drop(index + 1).firstOrNull { it in available }
+    }
+}
 
 @Serializable
 data class Member(

@@ -1,5 +1,6 @@
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { QUALITY_ORDER } from '../quality.js';
 
 const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'mkv', 'mov', 'webm'];
 const POSTER_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
@@ -19,6 +20,13 @@ function splitExtension(key) {
   return [key.slice(0, dot), key.slice(dot + 1).toLowerCase()];
 }
 
+const VARIANT_PATTERN = new RegExp(`\\.(${QUALITY_ORDER.slice(1).join('|')})$`, 'i');
+
+/** `Movie.720p.mp4` is a lower-quality copy of `Movie.mp4`, not a separate movie. */
+export function isVariant(key) {
+  return VARIANT_PATTERN.test(splitExtension(key)[0]);
+}
+
 export function titleFromKey(key) {
   const [base] = splitExtension(key);
   return base
@@ -35,6 +43,7 @@ export function titleFromKey(key) {
 export function findSidecars(videoKey, allKeys) {
   const [base] = splitExtension(videoKey);
   const subtitles = [];
+  const variants = {};
   let poster = null;
   for (const key of allKeys) {
     if (key === videoKey || !key.startsWith(`${base}.`)) continue;
@@ -47,9 +56,25 @@ export function findSidecars(videoKey, allKeys) {
       subtitles.push({ key, label: tag ? tag.toUpperCase() : 'Subtitle', language: tag || null, mimeType: SUBTITLE_MIME[ext] });
     } else if (POSTER_EXTENSIONS.includes(ext) && (tag === '' || tag === 'poster')) {
       poster = key;
+    } else if (VIDEO_EXTENSIONS.includes(ext) && QUALITY_ORDER.includes(tag.toLowerCase()) && tag.toLowerCase() !== 'original') {
+      variants[tag.toLowerCase()] = key;
     }
   }
-  return { subtitles, poster };
+  return { subtitles, poster, variants };
+}
+
+/**
+ * Picks the file for a requested quality: the variant itself if uploaded, otherwise
+ * the next lower variant, otherwise the original.
+ */
+export function pickVariant(videoKey, variants, quality) {
+  const wanted = QUALITY_ORDER.indexOf(quality);
+  if (wanted > 0) {
+    for (const q of QUALITY_ORDER.slice(wanted)) {
+      if (variants[q]) return { key: variants[q], quality: q };
+    }
+  }
+  return { key: videoKey, quality: 'original' };
 }
 
 /**
@@ -88,7 +113,7 @@ export class R2Source {
 
   async list() {
     const keys = await this.#listKeys();
-    const videos = keys.filter((k) => VIDEO_EXTENSIONS.includes(splitExtension(k)[1])).sort();
+    const videos = keys.filter((k) => VIDEO_EXTENSIONS.includes(splitExtension(k)[1]) && !isVariant(k)).sort();
     return Promise.all(
       videos.map(async (key) => {
         const { poster } = findSidecars(key, keys);
@@ -108,16 +133,19 @@ export class R2Source {
     return { title: titleFromKey(decodeKey(id)), durationMs: null };
   }
 
-  async resolve(id) {
+  async resolve(id, { quality = 'original' } = {}) {
     const key = decodeKey(id);
     if (!key.startsWith(this.config.prefix) || !VIDEO_EXTENSIONS.includes(splitExtension(key)[1])) {
       throw new Error('Not a video in this library');
     }
     const [base] = splitExtension(key);
-    const { subtitles } = findSidecars(key, await this.#listKeys(base));
+    const { subtitles, variants } = findSidecars(key, await this.#listKeys(base));
+    const chosen = pickVariant(key, variants, quality);
     return {
-      url: await this.#presign(key),
+      url: await this.#presign(chosen.key),
       kind: 'progressive',
+      quality: chosen.quality,
+      qualities: QUALITY_ORDER.filter((q) => q === 'original' || variants[q]),
       subtitles: await Promise.all(
         subtitles.map(async ({ key: subKey, ...sub }) => ({ ...sub, url: await this.#presign(subKey) })),
       ),

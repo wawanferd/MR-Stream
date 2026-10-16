@@ -39,9 +39,10 @@ export function libraryFromSources(sources) {
       return source.describe(id);
     },
 
-    resolve(mediaId) {
+    /** @param {{quality?: string}} [options] */
+    resolve(mediaId, options = {}) {
       const [source, id] = pick(mediaId);
-      return source.resolve(id);
+      return source.resolve(id, options);
     },
 
     poster(mediaId) {
