@@ -295,6 +295,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (previous?.id == media.id && media.kind == "progressive" && player.mediaItemCount > 0 &&
             player.playerError == null
         ) {
+            // The server marked us as loading again; report that we are ready.
+            reportedBuffering = null
+            updateBufferingReport()
             return
         }
 
