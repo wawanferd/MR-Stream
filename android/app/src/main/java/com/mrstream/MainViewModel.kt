@@ -1,0 +1,460 @@
+package com.mrstream
+
+import android.app.Application
+import android.net.Uri
+import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import com.mrstream.data.Prefs
+import com.mrstream.net.ApiClient
+import com.mrstream.net.ConnectionState
+import com.mrstream.net.LibraryItem
+import com.mrstream.net.Media
+import com.mrstream.net.Member
+import com.mrstream.net.RoomState
+import com.mrstream.net.ServerEvent
+import com.mrstream.net.SyncClient
+import com.mrstream.net.normalizeServerUrl
+import com.mrstream.sync.ClockSync
+import com.mrstream.sync.SyncMath
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+enum class Screen { Setup, Lobby, Room }
+
+data class LibraryUi(
+    val loading: Boolean = false,
+    val items: List<LibraryItem> = emptyList(),
+    val error: String? = null,
+)
+
+data class UiState(
+    val screen: Screen,
+    val serverUrl: String,
+    val displayName: String,
+    val accessCode: String,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val roomId: String? = null,
+    val isHost: Boolean = false,
+    val connection: ConnectionState = ConnectionState.Closed,
+    val members: List<Member> = emptyList(),
+    val media: Media? = null,
+    val roomState: RoomState = RoomState(),
+    val playerError: String? = null,
+    val showLibrary: Boolean = false,
+    val library: LibraryUi = LibraryUi(),
+    val fullscreen: Boolean = false,
+)
+
+/**
+ * Owns the player and the connection to the room. The player survives rotation
+ * because it lives here rather than in the composables.
+ */
+@OptIn(UnstableApi::class)
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = Prefs(app)
+    private val clock = ClockSync { SystemClock.elapsedRealtime() }
+
+    private val _ui = MutableStateFlow(
+        UiState(
+            screen = if (prefs.serverUrl.isBlank() || prefs.displayName.isBlank()) Screen.Setup else Screen.Lobby,
+            serverUrl = prefs.serverUrl,
+            displayName = prefs.displayName,
+            accessCode = prefs.accessCode,
+        ),
+    )
+    val ui: StateFlow<UiState> = _ui
+
+    val player: ExoPlayer = ExoPlayer.Builder(app)
+        .setSeekBackIncrementMs(10_000)
+        .setSeekForwardIncrementMs(10_000)
+        .build()
+        .apply {
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setPreferredTextLanguages("id", "ind", "en")
+                .build()
+        }
+
+    /**
+     * The player handed to the on-screen controls. Pressing play, pause or seeking
+     * applies locally right away and tells the room, instead of only acting locally.
+     */
+    val controlledPlayer: Player = object : ForwardingPlayer(player) {
+        override fun play() = userPlay()
+        override fun pause() = userPause()
+        override fun setPlayWhenReady(playWhenReady: Boolean) = if (playWhenReady) userPlay() else userPause()
+        override fun seekTo(positionMs: Long) = userSeek(positionMs)
+        override fun seekTo(mediaItemIndex: Int, positionMs: Long) = userSeek(positionMs)
+        override fun seekToDefaultPosition() = userSeek(0)
+        override fun seekToDefaultPosition(mediaItemIndex: Int) = userSeek(0)
+        override fun seekBack() = userSeek((player.currentPosition - player.seekBackIncrement).coerceAtLeast(0))
+        override fun seekForward() = userSeek(player.currentPosition + player.seekForwardIncrement)
+    }
+
+    private var sync: SyncClient? = null
+    private var sessionJobs: List<Job> = emptyList()
+    private var roomId: String? = null
+    private var roomPassword: String = ""
+    private var hostToken: String? = null
+
+    private var roomState: RoomState? = null
+    private var currentMedia: Media? = null
+
+    /** After a local action, ignore older room states until the server echoes ours. */
+    private var localActionServerTime = 0L
+    private var localActionUntil = 0L
+
+    private var reportedBuffering: Boolean? = null
+    private var bufferingReportJob: Job? = null
+
+    init {
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                updateBufferingReport()
+                if (playbackState == Player.STATE_READY) _ui.update { it.copy(playerError = null) }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                _ui.update { it.copy(playerError = "Gagal memutar film: ${error.errorCodeName}") }
+                // Don't make the room wait for a phone that cannot play.
+                reportBuffering(false)
+            }
+        })
+
+        viewModelScope.launch {
+            while (isActive) {
+                applySync()
+                delay(SYNC_INTERVAL_MS)
+            }
+        }
+    }
+
+    // ---- Settings & lobby ----
+
+    fun saveSettings(serverUrl: String, displayName: String, accessCode: String) {
+        val url = normalizeServerUrl(serverUrl)
+        prefs.serverUrl = url
+        prefs.displayName = displayName.trim()
+        prefs.accessCode = accessCode.trim()
+        _ui.update {
+            it.copy(
+                screen = Screen.Lobby,
+                serverUrl = url,
+                displayName = displayName.trim(),
+                accessCode = accessCode.trim(),
+                error = null,
+            )
+        }
+    }
+
+    fun openSettings() = _ui.update { it.copy(screen = Screen.Setup, error = null) }
+
+    fun createRoom(password: String) {
+        if (prefs.accessCode.isBlank()) {
+            _ui.update { it.copy(error = "Isi kode akses server di Pengaturan untuk membuat room") }
+            return
+        }
+        startSession(roomId = null, password = password)
+    }
+
+    fun joinRoom(code: String, password: String) = startSession(roomId = code.trim().uppercase(), password = password)
+
+    fun dismissError() = _ui.update { it.copy(error = null) }
+
+    private fun startSession(roomId: String?, password: String) {
+        closeSession()
+        this.roomId = roomId
+        roomPassword = password
+        hostToken = null
+        val client = SyncClient(prefs.serverUrl, viewModelScope, clock) { helloMessage() }
+        sync = client
+        sessionJobs = listOf(
+            viewModelScope.launch { client.events.collect { onEvent(it) } },
+            viewModelScope.launch { client.connection.collect { c -> _ui.update { it.copy(connection = c) } } },
+        )
+        _ui.update { it.copy(busy = true, error = null) }
+        client.start()
+    }
+
+    /** Sent on every (re)connect: create the room the first time, rejoin it afterwards. */
+    private fun helloMessage(): JsonObject = buildJsonObject {
+        val id = roomId
+        if (id == null) {
+            put("type", "create")
+            put("accessCode", prefs.accessCode)
+        } else {
+            put("type", "join")
+            put("roomId", id)
+            hostToken?.let { put("hostToken", it) }
+        }
+        put("password", roomPassword)
+        put("name", prefs.displayName)
+    }
+
+    fun leaveRoom() {
+        closeSession()
+        player.stop()
+        player.clearMediaItems()
+        currentMedia = null
+        roomState = null
+        _ui.update {
+            it.copy(
+                screen = Screen.Lobby,
+                busy = false,
+                roomId = null,
+                isHost = false,
+                members = emptyList(),
+                media = null,
+                roomState = RoomState(),
+                playerError = null,
+                showLibrary = false,
+                fullscreen = false,
+                connection = ConnectionState.Closed,
+            )
+        }
+    }
+
+    private fun closeSession() {
+        sessionJobs.forEach { it.cancel() }
+        sessionJobs = emptyList()
+        sync?.close()
+        sync = null
+        bufferingReportJob?.cancel()
+        bufferingReportJob = null
+        reportedBuffering = null
+    }
+
+    // ---- Server events ----
+
+    private fun onEvent(event: ServerEvent) {
+        when (event) {
+            is ServerEvent.Joined -> {
+                roomId = event.roomId
+                event.hostToken?.let { hostToken = it }
+                _ui.update {
+                    it.copy(screen = Screen.Room, busy = false, roomId = event.roomId, isHost = event.isHost, error = null)
+                }
+                // The server assumes a (re)joining member is still loading; tell it where we really are.
+                reportedBuffering = null
+                updateBufferingReport()
+            }
+
+            is ServerEvent.State -> {
+                roomState = event.state
+                if (event.state.updatedAt >= localActionServerTime) localActionUntil = 0
+                _ui.update { it.copy(roomState = event.state) }
+                applySync()
+            }
+
+            is ServerEvent.MediaChanged -> loadMedia(event.media)
+
+            is ServerEvent.Members -> _ui.update { it.copy(members = event.members) }
+
+            is ServerEvent.Error -> {
+                if (event.request == "create" || event.request == "join") {
+                    // Wrong password, room gone, ... : stop retrying and go back to the lobby.
+                    leaveRoom()
+                }
+                _ui.update { it.copy(error = event.message, busy = false) }
+            }
+
+            is ServerEvent.Pong -> Unit
+        }
+    }
+
+    private fun loadMedia(media: Media?) {
+        val previous = currentMedia
+        currentMedia = media
+        _ui.update { it.copy(media = media, playerError = null) }
+        if (media == null) {
+            player.stop()
+            player.clearMediaItems()
+            return
+        }
+        // Rejoining after a network hiccup sends the same movie again; a direct file
+        // keeps working, so don't interrupt playback by reloading it.
+        if (previous?.id == media.id && media.kind == "progressive" && player.mediaItemCount > 0 &&
+            player.playerError == null
+        ) {
+            return
+        }
+
+        val item = MediaItem.Builder()
+            .setUri(media.url)
+            .setMediaId(media.id)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(media.title).build())
+            .apply { if (media.kind == "hls") setMimeType(MimeTypes.APPLICATION_M3U8) }
+            .setSubtitleConfigurations(
+                media.subtitles.map { sub ->
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                        .setMimeType(sub.mimeType)
+                        .setLanguage(sub.language)
+                        .setLabel(sub.label)
+                        .build()
+                },
+            )
+            .build()
+
+        val start = roomState?.let { SyncMath.targetPosition(it, clock.serverNow()) } ?: 0L
+        reportedBuffering = null
+        player.setPlaybackSpeed(1f)
+        player.playWhenReady = false
+        player.setMediaItem(item, start)
+        player.prepare()
+    }
+
+    fun retryPlayback() {
+        val media = currentMedia ?: return
+        currentMedia = null
+        loadMedia(media)
+    }
+
+    // ---- Keeping the player in sync ----
+
+    private fun applySync() {
+        val state = roomState ?: return
+        if (currentMedia == null || player.mediaItemCount == 0 || !clock.isSynced) return
+        if (SystemClock.elapsedRealtime() < localActionUntil) return
+
+        val playbackState = player.playbackState
+        if (playbackState == Player.STATE_IDLE) return
+
+        val serverNow = clock.serverNow()
+        val target = SyncMath.targetPosition(state, serverNow)
+        val duration = player.duration
+        if (playbackState == Player.STATE_ENDED && duration != C.TIME_UNSET && target >= duration - 1_000) return
+
+        if (playbackState == Player.STATE_BUFFERING) {
+            // Still loading (e.g. right after a seek): only make sure we start when the room plays.
+            if (player.playWhenReady != state.playing) player.playWhenReady = state.playing
+            return
+        }
+
+        val correction = SyncMath.correction(state, serverNow, player.currentPosition, player.playbackParameters.speed)
+        correction.seekTo?.let { player.seekTo(it) }
+        if (player.playWhenReady != correction.playWhenReady) player.playWhenReady = correction.playWhenReady
+        if (player.playbackParameters.speed != correction.speed) player.setPlaybackSpeed(correction.speed)
+    }
+
+    private fun updateBufferingReport() {
+        if (currentMedia == null) return
+        val loading = when (player.playbackState) {
+            Player.STATE_BUFFERING -> true
+            Player.STATE_IDLE -> player.mediaItemCount > 0 && player.playerError == null
+            else -> false
+        }
+        if (loading) {
+            // Short blips (a quick seek) should not pause the whole room.
+            if (bufferingReportJob == null && reportedBuffering != true) {
+                bufferingReportJob = viewModelScope.launch {
+                    delay(BUFFERING_REPORT_DELAY_MS)
+                    bufferingReportJob = null
+                    reportBuffering(true)
+                }
+            }
+        } else {
+            bufferingReportJob?.cancel()
+            bufferingReportJob = null
+            reportBuffering(false)
+        }
+    }
+
+    private fun reportBuffering(buffering: Boolean) {
+        if (reportedBuffering == buffering) return
+        if (sync?.sendBuffering(buffering) == true) reportedBuffering = buffering
+    }
+
+    private fun canControl(): Boolean = currentMedia != null && sync != null && _ui.value.connection == ConnectionState.Connected
+
+    private fun markLocalAction() {
+        localActionServerTime = clock.serverNow()
+        localActionUntil = SystemClock.elapsedRealtime() + LOCAL_ACTION_GRACE_MS
+    }
+
+    private fun userPlay() {
+        if (!canControl()) return
+        markLocalAction()
+        player.play()
+        sync?.sendControl("play", player.currentPosition)
+    }
+
+    private fun userPause() {
+        if (!canControl()) return
+        markLocalAction()
+        player.pause()
+        sync?.sendControl("pause", player.currentPosition)
+    }
+
+    private fun userSeek(positionMs: Long) {
+        if (!canControl()) return
+        val duration = player.duration
+        val target = if (duration != C.TIME_UNSET) positionMs.coerceIn(0, duration) else positionMs.coerceAtLeast(0)
+        markLocalAction()
+        player.seekTo(target)
+        sync?.sendControl("seek", target)
+    }
+
+    // ---- Library (host) ----
+
+    fun openLibrary() {
+        _ui.update { it.copy(showLibrary = true) }
+        if (_ui.value.library.items.isEmpty()) loadLibrary()
+    }
+
+    fun closeLibrary() = _ui.update { it.copy(showLibrary = false) }
+
+    fun loadLibrary() {
+        _ui.update { it.copy(library = it.library.copy(loading = true, error = null)) }
+        viewModelScope.launch {
+            val result = runCatching { ApiClient(prefs.serverUrl, prefs.accessCode).library() }
+            _ui.update { ui ->
+                result.fold(
+                    onSuccess = { lib ->
+                        val partial = lib.errors.joinToString("\n") { "${it.source}: ${it.message}" }.ifBlank { null }
+                        ui.copy(library = LibraryUi(items = lib.items, error = partial))
+                    },
+                    onFailure = { e -> ui.copy(library = ui.library.copy(loading = false, error = e.message ?: "Gagal memuat film")) },
+                )
+            }
+        }
+    }
+
+    fun posterUrl(item: LibraryItem): String? = ApiClient(prefs.serverUrl, prefs.accessCode).posterUrl(item)
+
+    fun selectMedia(item: LibraryItem) {
+        sync?.setMedia(item.id)
+        _ui.update { it.copy(showLibrary = false) }
+    }
+
+    fun setFullscreen(fullscreen: Boolean) = _ui.update { it.copy(fullscreen = fullscreen) }
+
+    override fun onCleared() {
+        closeSession()
+        player.release()
+    }
+
+    private companion object {
+        const val SYNC_INTERVAL_MS = 500L
+        const val BUFFERING_REPORT_DELAY_MS = 600L
+        const val LOCAL_ACTION_GRACE_MS = 2_000L
+    }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The sync server and Jellyfin run on the mini PC and are reached over Tailscale
+  (http://minipc:8080). Tailscale already encrypts that traffic with WireGuard,
+  so plain HTTP is allowed. Cloudflare R2 links are always HTTPS.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

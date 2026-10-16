@@ -1,0 +1,15 @@
+node_modules/
+.env
+deploy/jellyfin/
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+*.iml
+*.apk
+*.keystore
+*.jks
