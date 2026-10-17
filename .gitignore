@@ -13,3 +13,6 @@ android/.kotlin/
 *.apk
 *.keystore
 *.jks
+
+# Server logs (Windows autostart)
+server/logs/

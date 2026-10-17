@@ -41,13 +41,17 @@ Setiap HP memutar videonya sendiri, lalu terus mencocokkan posisinya dengan room
 |---|---|
 | `android/` | Aplikasi Android (Kotlin, Jetpack Compose, Media3 ExoPlayer) |
 | `server/` | Server sync (Node.js + WebSocket), sumber Jellyfin & R2 |
-| `deploy/` | `docker-compose.yml` untuk mini PC (Jellyfin + server) |
+| `deploy/` | `docker-compose.yml` untuk mini PC Linux (Jellyfin + server) |
+| `windows/` | Skrip mini PC Windows: tes server, autostart + firewall, update |
 | `tools/prepare-video.sh` | Konversi film supaya siap diunggah ke R2 |
 | `docs/DESIGN.md` | Referensi desain UI (Dribbble) & token warna |
 
 ---
 
 ## 1. Setup mini PC
+
+> **Mini PC pakai Windows?** Ikuti **[docs/TUTORIAL-WINDOWS.md](docs/TUTORIAL-WINDOWS.md)**: tutorial lengkap langkah demi langkah sampai bisa nonton bareng, tanpa Docker.
+> Bagian di bawah ini untuk mini PC **Linux** dengan Docker.
 
 Yang dibutuhkan: Linux (Ubuntu/Debian), Docker + Docker Compose, dan Tailscale.
 

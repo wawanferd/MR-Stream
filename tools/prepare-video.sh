@@ -28,8 +28,9 @@ mkdir -p "$outdir"
 name="$(basename "${input%.*}")"
 output="$outdir/$name.mp4"
 
+# tr -d '\r': ffprobe di Windows (Git Bash) menulis akhir baris CRLF.
 probe() {
-  ffprobe -v error -select_streams "$1" -show_entries stream="$2" -of csv=p=0 "$input" | head -n1
+  ffprobe -v error -select_streams "$1" -show_entries stream="$2" -of csv=p=0 "$input" | tr -d '\r' | head -n1
 }
 
 vcodec="$(probe v:0 codec_name)"
@@ -67,7 +68,7 @@ while IFS=, read -r stream_index codec lang; do
     *) echo "Lewati subtitle #$stream_index ($codec): bukan teks" >&2 ;;
   esac
   index=$((index + 1))
-done < <(ffprobe -v error -select_streams s -show_entries stream=index,codec_name:stream_tags=language -of csv=p=0 "$input")
+done < <(ffprobe -v error -select_streams s -show_entries stream=index,codec_name:stream_tags=language -of csv=p=0 "$input" | tr -d '\r')
 
 # Versi kualitas lebih rendah: H.264 + AAC stereo, bitrate dibatasi supaya hemat kuota.
 for variant in ${variants//,/ }; do
