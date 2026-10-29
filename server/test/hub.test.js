@@ -226,6 +226,44 @@ test('host shares a link from its own extension', async () => {
   guest.close();
 });
 
+test('host can make every member use its subtitle', async () => {
+  const host = await connect();
+  host.send({ type: 'create', accessCode: config.accessCode, password: 'rahasia', name: 'Wawan' });
+  const joined = await host.next('joined');
+  assert.deepEqual(await host.next('subtitle'), { type: 'subtitle', forced: false, choice: null });
+  const guest = await connect();
+  guest.send({ type: 'join', roomId: joined.roomId, password: 'rahasia', name: 'Pasangan' });
+  await guest.next('joined');
+
+  guest.send({ type: 'setSubtitle', forced: true, choice: { off: true } });
+  assert.equal((await guest.next('error')).code, 'not_host');
+
+  host.send({ type: 'setSubtitle', forced: true, choice: { subSourceId: 'magic-repo-man/indonesian/123', label: 'Release', language: 'id' } });
+  const got = await guest.until('subtitle', (m) => m.forced);
+  assert.equal(got.choice.subSourceId, 'magic-repo-man/indonesian/123');
+
+  host.send({ type: 'setSubtitle', forced: true, choice: { url: 'file:///sdcard/x.srt' } });
+  assert.equal((await host.until('error', () => true)).code, 'bad_request');
+
+  // Someone joining later gets the forced subtitle straight away.
+  const late = await connect();
+  late.send({ type: 'join', roomId: joined.roomId, password: 'rahasia', name: 'Telat' });
+  const lateSub = await late.next('subtitle');
+  assert.equal(lateSub.forced, true);
+  assert.equal(lateSub.choice.label, 'Release');
+
+  // A new movie keeps the force on but forgets the old movie's subtitle.
+  host.send({ type: 'shareMedia', media: { title: 'Episode 2', url: 'https://cdn.example.com/2.m3u8', kind: 'hls', searchTitle: 'Magic Repo Man', year: 2025 } });
+  const media = (await guest.until('media', (m) => m.media?.title === 'Episode 2')).media;
+  assert.equal(media.searchTitle, 'Magic Repo Man');
+  assert.equal(media.year, 2025);
+  const later = await connect();
+  later.send({ type: 'join', roomId: joined.roomId, password: 'rahasia', name: 'Lagi' });
+  assert.deepEqual(await later.next('subtitle'), { type: 'subtitle', forced: true, choice: null });
+
+  for (const c of [host, guest, late, later]) c.close();
+});
+
 test('messages outside a room are rejected', async () => {
   const c = await connect();
   c.send({ type: 'control', action: 'play' });

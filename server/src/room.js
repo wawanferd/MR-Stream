@@ -26,6 +26,8 @@ export class Room {
     /** @type {{id: string, title: string, durationMs: number | null} | null} */
     this.media = null;
     this.mediaVersion = 0;
+    /** The host's subtitle; while `forced`, every member switches to it. `choice` is null until the host reports one for this movie. */
+    this.subtitle = { forced: false, choice: null };
 
     this.paused = true;
     this.playing = false;
@@ -93,6 +95,7 @@ export class Room {
     this.mediaVersion += 1;
     this.update(() => {
       this.media = media;
+      this.subtitle = { ...this.subtitle, choice: null };
       this.paused = true;
       for (const m of this.members.values()) {
         m.buffering = true;

@@ -7,6 +7,7 @@ const NAME_MAX = 32;
 const SHARED_URL_MAX = 8_192;
 const SHARED_HEADERS_MAX = 20;
 const SHARED_SUBTITLES_MAX = 30;
+const SUBSOURCE_ID = /^[A-Za-z0-9_\-./]{1,300}$/;
 
 class ClientError extends Error {
   constructor(code, message) {
@@ -81,6 +82,9 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       : undefined;
     return {
       title,
+      // A clean title and year so members can search subtitles for it themselves.
+      searchTitle: typeof media.searchTitle === 'string' && media.searchTitle.trim() ? media.searchTitle.trim().slice(0, 200) : undefined,
+      year: Number.isInteger(media.year) ? media.year : undefined,
       url: httpUrl(media.url, 'Link video'),
       kind,
       durationMs: Number.isFinite(media.durationMs) ? media.durationMs : null,
@@ -101,6 +105,20 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       }),
       source,
     };
+  }
+
+  /** The host's current subtitle: off, a link every device can load, or a SubSource id each device downloads itself. */
+  function cleanSubtitleChoice(choice) {
+    if (choice === null || choice === undefined) return null;
+    if (typeof choice !== 'object') throw new ClientError('bad_request', 'Data subtitle tidak valid');
+    if (choice.off === true) return { off: true };
+    const base = {
+      label: String(choice.label ?? '').slice(0, 100) || 'Subtitle',
+      language: typeof choice.language === 'string' ? choice.language.slice(0, 16) : undefined,
+      mimeType: typeof choice.mimeType === 'string' ? choice.mimeType.slice(0, 64) : undefined,
+    };
+    if (typeof choice.subSourceId === 'string' && SUBSOURCE_ID.test(choice.subSourceId)) return { ...base, subSourceId: choice.subSourceId };
+    return { ...base, url: httpUrl(choice.url, 'Subtitle') };
   }
 
   function guard(ip) {
@@ -167,6 +185,7 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
     room.broadcastMembers();
     room.broadcastState();
     sendMedia(room, ctx.member);
+    ctx.send({ type: 'subtitle', ...room.subtitle });
   }
 
   function leaveRoom(ctx) {
@@ -252,6 +271,14 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       room.broadcastMembers();
       room.broadcastState();
       for (const m of room.members.values()) sendMedia(room, m);
+    },
+
+    /** The host reports its subtitle; with `forced`, every member uses it too. */
+    setSubtitle(ctx, msg) {
+      const { room, member } = ctx;
+      if (!member.isHost) throw new ClientError('not_host', 'Hanya host yang bisa menyamakan subtitle');
+      room.subtitle = { forced: msg.forced === true, choice: cleanSubtitleChoice(msg.choice) };
+      room.broadcast({ type: 'subtitle', ...room.subtitle });
     },
 
     control(ctx, msg) {
