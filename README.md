@@ -1,5 +1,7 @@
 # MR Stream: nonton bareng, detik yang sama
 
+> 📘 **Baru mulai?** Baca **[PANDUAN.md](PANDUAN.md)**: setup dari awal sampai nonton bareng dalam satu dokumen.
+
 Aplikasi Android untuk menonton film koleksi sendiri bersama pasangan atau teman dekat.
 Posisi film di semua HP sama. Kalau host di 1:25, semua orang juga di 1:25.
 Play, pause, dan geser (seek) berlaku untuk semua orang di room.
@@ -54,7 +56,7 @@ Setiap HP memutar videonya sendiri, lalu terus mencocokkan posisinya dengan room
 
 ## 1. Setup mini PC
 
-> **Mini PC pakai Windows?** Ikuti **[docs/TUTORIAL-WINDOWS.md](docs/TUTORIAL-WINDOWS.md)**: tutorial lengkap langkah demi langkah sampai bisa nonton bareng, tanpa Docker.
+> **Mini PC pakai Windows?** Ikuti **[PANDUAN.md](PANDUAN.md)**: panduan lengkap langkah demi langkah dari nol sampai nonton bareng, tanpa Docker.
 > Bagian di bawah ini untuk mini PC **Linux** dengan Docker.
 
 Yang dibutuhkan: Linux (Ubuntu/Debian), Docker + Docker Compose, dan Tailscale.
