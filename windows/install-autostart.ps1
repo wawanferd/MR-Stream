@@ -122,7 +122,7 @@ Start-ScheduledTask -TaskName $TaskName
 Write-Host 'Menyalakan server...'
 Start-Sleep -Seconds 4
 try {
-    $health = Invoke-RestMethod -Uri "http://localhost:$port/api/health" -TimeoutSec 5
+    $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/health" -TimeoutSec 5
     $sources = ($health.sources -join ', ')
     if (-not $sources) { $sources = 'belum ada (cek JELLYFIN_URL / R2_BUCKET di .env)' }
     Write-Host ''

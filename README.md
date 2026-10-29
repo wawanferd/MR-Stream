@@ -93,6 +93,9 @@ Jellyfin dan server sync berjalan di rumah. Supaya HP bisa menjangkaunya dari ma
 
 > Lalu lintas lewat Tailscale sudah dienkripsi (WireGuard), jadi `http://` di dalam jaringan Tailscale tetap aman.
 
+> **Tanpa Tailscale di HP:** kalau film hanya dari extension atau R2, server sync bisa dibuka lewat domain sendiri dengan Cloudflare Tunnel
+> (`HOST=127.0.0.1`, `TRUST_PROXY=cloudflare`, dan di aplikasi alamat `nonton.domainmu`). Langkahnya ada di [PANDUAN.md Bagian H](PANDUAN.md#bagian-h-tanpa-tailscale-pakai-domain-sendiri-lewat-cloudflare-opsional).
+
 ## 2. (Opsional) Cloudflare R2, opsi 3
 
 R2 cocok untuk film yang ingin ditonton tanpa bergantung pada mini PC atau upload internet rumah.

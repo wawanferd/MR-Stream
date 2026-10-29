@@ -2,7 +2,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { FailureLimiter, safeEqual } from './auth.js';
+import { FailureLimiter, clientIp, safeEqual } from './auth.js';
 import { loadConfig } from './config.js';
 import { createHub } from './hub.js';
 import { ExtensionManager } from './extensions/manager.js';
@@ -37,7 +37,7 @@ export function createServer({ config, library, extensions = null, now = Date.no
 
   /** Library browsing is for room creators only, so it needs the server access code. */
   function authorized(req, url) {
-    const ip = req.socket.remoteAddress ?? 'unknown';
+    const ip = clientIp(req, config.trustProxy);
     if (limiter.isBlocked(ip)) return false;
     const code = req.headers['x-access-code'] ?? url.searchParams.get('key') ?? '';
     if (safeEqual(code, config.accessCode)) return true;
@@ -173,8 +173,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const extensions = await new ExtensionManager(config.extensions).init();
   const library = createLibrary(config, { extensions });
   const { server } = createServer({ config, library, extensions });
-  server.listen(config.port, () => {
-    console.log(`MR-Stream server listening on :${config.port} (sources: ${library.enabled.join(', ') || 'none'})`);
+  server.listen(config.port, config.host, () => {
+    console.log(`MR-Stream server listening on ${config.host ?? ''}:${config.port} (sources: ${library.enabled.join(', ') || 'none'})`);
   });
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => {

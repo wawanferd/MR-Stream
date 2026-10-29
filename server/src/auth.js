@@ -27,6 +27,20 @@ export function randomRoomId(length = 6) {
   return id;
 }
 
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+/**
+ * Address of the phone behind a request. Behind Cloudflare Tunnel every request comes from
+ * cloudflared on this machine, so the real address is read from CF-Connecting-IP, but only
+ * when the request really arrived over loopback (nobody else can fake the header).
+ */
+export function clientIp(req, trustProxy = false) {
+  const remote = req.socket.remoteAddress ?? 'unknown';
+  const forwarded = req.headers['cf-connecting-ip'];
+  if (trustProxy && LOOPBACK.has(remote) && typeof forwarded === 'string' && forwarded) return forwarded.trim();
+  return remote;
+}
+
 /** Counts failed attempts per key and blocks the key once it hits the limit. */
 export class FailureLimiter {
   constructor({ maxFailures = 8, windowMs = 10 * 60_000, now = Date.now } = {}) {
