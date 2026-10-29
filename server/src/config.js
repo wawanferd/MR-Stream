@@ -1,4 +1,8 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 const env = process.env;
+const serverRoot = fileURLToPath(new URL('..', import.meta.url));
 
 function list(value, fallback) {
   return (value ?? fallback)
@@ -18,6 +22,12 @@ export function loadConfig() {
     // Room members only need the room password.
     accessCode: env.ACCESS_CODE ?? '',
     maxRooms: Number(env.MAX_ROOMS ?? 20),
+    extensions: {
+      // Installed extensions and their state (survives updates of the code).
+      dataDir: path.resolve(env.EXTENSIONS_DIR ?? path.join(serverRoot, 'data', 'extensions')),
+      // Repository bundled with MR-Stream (the repo's extensions/ folder).
+      builtinRepoDir: path.resolve(env.BUILTIN_EXTENSIONS_DIR ?? path.join(serverRoot, '..', 'extensions')),
+    },
     jellyfin: null,
     r2: null,
   };

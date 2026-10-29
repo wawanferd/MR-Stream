@@ -144,10 +144,11 @@ class SyncClient(
         },
     )
 
-    fun setMedia(mediaId: String) = send(
+    fun setMedia(mediaId: String, title: String) = send(
         buildJsonObject {
             put("type", "setMedia")
             put("mediaId", mediaId)
+            put("title", title)
         },
     )
 

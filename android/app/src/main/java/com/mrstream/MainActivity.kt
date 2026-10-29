@@ -83,6 +83,13 @@ private fun App(viewModel: MainViewModel) {
             viewModel.dismissError()
         }
     }
+    val libraryState by viewModel.library.state.collectAsStateWithLifecycle()
+    LaunchedEffect(libraryState.message) {
+        libraryState.message?.let {
+            viewModel.library.consumeMessage()
+            snackbar.showSnackbar(it)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -121,10 +128,10 @@ private fun App(viewModel: MainViewModel) {
                 )
                 if (ui.showLibrary) {
                     LibraryScreen(
-                        library = ui.library,
+                        state = libraryState,
+                        library = viewModel.library,
                         posterUrl = viewModel::posterUrl,
-                        onSelect = viewModel::selectMedia,
-                        onRefresh = viewModel::loadLibrary,
+                        onPlay = viewModel::selectMedia,
                         onClose = viewModel::closeLibrary,
                     )
                 }

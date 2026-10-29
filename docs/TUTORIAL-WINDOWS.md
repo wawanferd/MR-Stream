@@ -314,6 +314,18 @@ R2 tidak bisa mengonversi film, jadi film harus disiapkan dulu supaya pasti bisa
 
 ---
 
+## Langkah 10 (opsional): Extension
+
+Selain film dari mini PC dan R2, kamu bisa menambah sumber film lewat **extension**, seperti di CloudStream.
+1. Di aplikasi, buka **Pilih film**, lalu ketuk ikon **🧩** di kanan atas.
+2. Di bagian *Repository → MR-Stream Bawaan*, pasang **Internet Archive** untuk film dan serial klasik domain publik.
+3. Kembali ke *Pilih film*. Baris-baris film baru dari extension sekarang muncul.
+
+Extension yang dipasang tersimpan di `C:\MR-Stream\server\data\extensions`.
+Panduan lengkap, termasuk cara membuat extension sendiri, ada di **[EXTENSIONS.md](EXTENSIONS.md)**.
+
+---
+
 ## Perawatan
 
 | Keperluan | Caranya |

@@ -16,7 +16,9 @@ services:
     #   - /dev/dri:/dev/dri
 
   mr-stream:
-    build: ../server
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
     container_name: mr-stream
     restart: unless-stopped
     ports:
@@ -24,5 +26,11 @@ services:
     env_file: .env
     environment:
       JELLYFIN_URL: http://jellyfin:8096
+    volumes:
+      # Extension yang dipasang dari aplikasi tetap ada setelah update/restart.
+      - extensions-data:/app/data/extensions
     depends_on:
       - jellyfin
+
+volumes:
+  extensions-data:

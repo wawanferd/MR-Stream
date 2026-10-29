@@ -1,0 +1,11 @@
+.git
+android
+deploy
+docs
+windows
+tools
+**/node_modules
+server/test
+server/data
+server/logs
+**/.env

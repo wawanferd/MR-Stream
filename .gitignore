@@ -16,3 +16,6 @@ android/.kotlin/
 
 # Server logs (Windows autostart)
 server/logs/
+
+# Installed extensions (managed from the app)
+server/data/

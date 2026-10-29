@@ -67,6 +67,8 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
           durationMs: resolved.durationMs ?? media.durationMs,
           quality: resolved.quality ?? 'original',
           qualities: resolved.qualities ?? ['original'],
+          // Some extension links need e.g. a Referer header to play.
+          headers: resolved.headers ?? {},
         },
       });
     } catch (err) {
@@ -152,7 +154,11 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       try {
         info = await library.describe(mediaId);
       } catch (err) {
-        throw new ClientError('media_error', `Film tidak ditemukan: ${err.message}`);
+        // Extensions cannot always look an episode up on its own; the app sends the title it showed.
+        if (typeof msg.title !== 'string' || !msg.title.trim()) {
+          throw new ClientError('media_error', `Film tidak ditemukan: ${err.message}`);
+        }
+        info = { title: msg.title.trim().slice(0, 200), durationMs: null };
       }
       if (ctx.room !== room) return;
       room.setMedia({ id: mediaId, title: info.title, durationMs: info.durationMs ?? null });

@@ -48,6 +48,8 @@ data class Media(
     val quality: String = Quality.ORIGINAL,
     /** Qualities this movie can be switched to, best first. */
     val qualities: List<String> = listOf(Quality.ORIGINAL),
+    /** Extra HTTP headers some extension links need (e.g. Referer). */
+    val headers: Map<String, String> = emptyMap(),
 )
 
 object Quality {
@@ -88,9 +90,17 @@ data class LibraryItem(
     val title: String,
     val year: Int? = null,
     val durationMs: Long? = null,
+    /** "jellyfin", "r2" or "ext". */
     val source: String,
     val posterUrl: String? = null,
-)
+    /** Extension name, for items from an extension. */
+    val provider: String? = null,
+    /** "movie" or "series". */
+    val type: String = "movie",
+) {
+    /** Extension items open a details page first (synopsis, episodes); own files play right away. */
+    val fromExtension: Boolean get() = source == "ext"
+}
 
 @Serializable
 data class LibraryResponse(
@@ -145,3 +155,110 @@ fun parseServerEvent(text: String): ServerEvent? {
         }
     }.getOrNull()
 }
+
+// ---- Extensions (CloudStream-style providers running on the server) ----
+
+@Serializable
+data class BrowseSection(
+    val provider: String,
+    val providerName: String,
+    val name: String,
+    val items: List<LibraryItem> = emptyList(),
+)
+
+@Serializable
+data class BrowseResponse(
+    val sections: List<BrowseSection> = emptyList(),
+    val errors: List<LibraryError> = emptyList(),
+)
+
+@Serializable
+data class SearchGroup(
+    val provider: String,
+    val providerName: String,
+    val items: List<LibraryItem> = emptyList(),
+)
+
+@Serializable
+data class SearchResponse(
+    val results: List<SearchGroup> = emptyList(),
+    val errors: List<LibraryError> = emptyList(),
+)
+
+@Serializable
+data class Episode(
+    val id: String,
+    val title: String,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val posterUrl: String? = null,
+)
+
+@Serializable
+data class ItemDetails(
+    val id: String,
+    val title: String,
+    val type: String = "movie",
+    val year: Int? = null,
+    val plot: String? = null,
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val provider: String? = null,
+    val episodes: List<Episode> = emptyList(),
+)
+
+@Serializable
+data class InstalledExtension(
+    val internalName: String,
+    val name: String,
+    val version: Int = 0,
+    val repoUrl: String? = null,
+    val language: String? = null,
+    val iconUrl: String? = null,
+    val description: String? = null,
+    val mainPage: List<String> = emptyList(),
+    val error: String? = null,
+)
+
+@Serializable
+data class ExtensionsResponse(
+    val installed: List<InstalledExtension> = emptyList(),
+    val repos: List<String> = emptyList(),
+)
+
+@Serializable
+data class PluginInfo(
+    val internalName: String,
+    val name: String,
+    val description: String? = null,
+    val version: Int = 0,
+    /** CloudStream convention: 0 down, 1 ok, 2 slow, 3 beta. */
+    val status: Int = 1,
+    val authors: List<String> = emptyList(),
+    val language: String? = null,
+    val tvTypes: List<String> = emptyList(),
+    val iconUrl: String? = null,
+    val repoUrl: String,
+    val installedVersion: Int? = null,
+    val updateAvailable: Boolean = false,
+    val compatible: Boolean = true,
+)
+
+@Serializable
+data class RepoInfo(
+    val url: String,
+    val builtin: Boolean = false,
+    val name: String,
+    val description: String? = null,
+    val iconUrl: String? = null,
+    val plugins: List<PluginInfo> = emptyList(),
+)
+
+@Serializable
+data class RepoError(val repo: String, val message: String)
+
+@Serializable
+data class AvailableResponse(
+    val repos: List<RepoInfo> = emptyList(),
+    val errors: List<RepoError> = emptyList(),
+)

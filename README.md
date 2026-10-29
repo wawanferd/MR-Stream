@@ -9,6 +9,9 @@ Play, pause, dan geser (seek) berlaku untuk semua orang di room.
   - **Opsi 2, Jellyfin di mini PC rumah**: film `.mp4/.mkv/.mov` diputar langsung. Kalau codec-nya tidak didukung HP, Jellyfin mengonversinya otomatis.
   - **Opsi 3, Cloudflare R2**: film disimpan di cloud dan diputar lewat link sementara (*presigned URL*).
 - **Menunggu yang buffering**: kalau satu HP masih memuat, semua otomatis menunggu lalu lanjut bersama.
+- **Extension ala CloudStream**: tambah sumber film baru lewat repository extension (`repo.json` → `plugins.json`).
+  Extension berjalan di server mini PC, jadi otomatis dipakai semua HP di room. Bawaan: **Internet Archive** (film dan serial klasik domain publik).
+  Lihat [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
 - **Pilihan kualitas per HP** (Asli / 1080p / 720p / 480p): misalnya kamu di WiFi rumah pakai *Asli*, pasangan pakai data seluler di *720p*. Posisi film tetap sama untuk semua.
 
 ## Arsitektur
@@ -41,6 +44,7 @@ Setiap HP memutar videonya sendiri, lalu terus mencocokkan posisinya dengan room
 |---|---|
 | `android/` | Aplikasi Android (Kotlin, Jetpack Compose, Media3 ExoPlayer) |
 | `server/` | Server sync (Node.js + WebSocket), sumber Jellyfin & R2 |
+| `extensions/` | Repository extension bawaan (`repo.json`, `plugins.json`, `internet-archive.js`) |
 | `deploy/` | `docker-compose.yml` untuk mini PC Linux (Jellyfin + server) |
 | `windows/` | Skrip mini PC Windows: tes server, autostart + firewall, update |
 | `tools/prepare-video.sh` | Konversi film supaya siap diunggah ke R2 |

@@ -14,11 +14,12 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.mrstream.data.Prefs
 import com.mrstream.net.ApiClient
 import com.mrstream.net.ConnectionState
-import com.mrstream.net.LibraryItem
 import com.mrstream.net.Media
 import com.mrstream.net.Member
 import com.mrstream.net.Quality
@@ -42,12 +43,6 @@ import kotlinx.serialization.json.put
 
 enum class Screen { Setup, Lobby, Room }
 
-data class LibraryUi(
-    val loading: Boolean = false,
-    val items: List<LibraryItem> = emptyList(),
-    val error: String? = null,
-)
-
 data class UiState(
     val screen: Screen,
     val serverUrl: String,
@@ -63,7 +58,6 @@ data class UiState(
     val roomState: RoomState = RoomState(),
     val playerError: String? = null,
     val showLibrary: Boolean = false,
-    val library: LibraryUi = LibraryUi(),
     val fullscreen: Boolean = false,
     /** Quality this phone asks for (the movie may be served lower, see [Media.quality]). */
     val quality: String = Quality.ORIGINAL,
@@ -352,7 +346,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         rebuffers.expectBuffering(SystemClock.elapsedRealtime())
         player.setPlaybackSpeed(1f)
         player.playWhenReady = false
-        player.setMediaItem(item, start)
+        // Extension links may need headers (e.g. Referer); subtitles get them too.
+        val http = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(media.headers)
+        player.setMediaSource(DefaultMediaSourceFactory(http).createMediaSource(item), start)
         player.prepare()
     }
 
@@ -472,33 +470,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Library (host) ----
 
+    val library = LibraryController(viewModelScope) { ApiClient(prefs.serverUrl, prefs.accessCode) }
+
     fun openLibrary() {
         _ui.update { it.copy(showLibrary = true) }
-        if (_ui.value.library.items.isEmpty()) loadLibrary()
+        library.ensureLoaded()
     }
 
     fun closeLibrary() = _ui.update { it.copy(showLibrary = false) }
 
-    fun loadLibrary() {
-        _ui.update { it.copy(library = it.library.copy(loading = true, error = null)) }
-        viewModelScope.launch {
-            val result = runCatching { ApiClient(prefs.serverUrl, prefs.accessCode).library() }
-            _ui.update { ui ->
-                result.fold(
-                    onSuccess = { lib ->
-                        val partial = lib.errors.joinToString("\n") { "${it.source}: ${it.message}" }.ifBlank { null }
-                        ui.copy(library = LibraryUi(items = lib.items, error = partial))
-                    },
-                    onFailure = { e -> ui.copy(library = ui.library.copy(loading = false, error = e.message ?: "Gagal memuat film")) },
-                )
-            }
-        }
-    }
+    fun posterUrl(path: String?): String? = ApiClient(prefs.serverUrl, prefs.accessCode).posterUrl(path)
 
-    fun posterUrl(item: LibraryItem): String? = ApiClient(prefs.serverUrl, prefs.accessCode).posterUrl(item)
-
-    fun selectMedia(item: LibraryItem) {
-        sync?.setMedia(item.id)
+    /** [title] is shown to the room if the server cannot look the item up by id (e.g. an episode). */
+    fun selectMedia(mediaId: String, title: String) {
+        sync?.setMedia(mediaId, title)
         _ui.update { it.copy(showLibrary = false) }
     }
 
