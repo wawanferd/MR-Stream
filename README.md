@@ -188,6 +188,7 @@ cd android && ./gradlew testDebugUnitTest assembleDebug
 | `{type:"join", roomId, password, name, hostToken?}` | Masuk room. `hostToken` dipakai untuk kembali sebagai host setelah koneksi putus |
 | `{type:"ping", id, clientTime}` | Sinkronisasi jam |
 | `{type:"setMedia", mediaId}` | Host memilih film |
+| `{type:"shareMedia", media:{title, url, kind, headers?, referer?, subtitles?, source?}}` | Host (aplikasi MR-Stream versi fork CloudStream) membagikan link dari extension di HP-nya. `kind`: `progressive`, `hls`, atau `dash`. `source` (`apiName`, `data`) dipakai anggota untuk mencari ulang lewat extension sendiri kalau link host tidak bisa diputar |
 | `{type:"control", action:"play"\|"pause"\|"seek", position}` | Kontrol pemutaran |
 | `{type:"status", buffering}` | Lapor sedang memuat atau sudah siap |
 | `{type:"setQuality", quality}` | Ganti kualitas untuk HP ini saja (`original`, `1080p`, `720p`, `480p`). Juga bisa dikirim di `create`/`join` |

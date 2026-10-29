@@ -181,6 +181,51 @@ test('solo room: only its own viewer can (re)join, and it closes on leave', asyn
   assert.equal(hub.rooms.has(joined.roomId), false, 'solo room is removed once its viewer leaves');
 });
 
+test('host shares a link from its own extension', async () => {
+  const host = await connect();
+  host.send({ type: 'create', accessCode: config.accessCode, password: 'rahasia', name: 'Wawan' });
+  const joined = await host.next('joined');
+  const guest = await connect();
+  guest.send({ type: 'join', roomId: joined.roomId, password: 'rahasia', name: 'Pasangan' });
+  await guest.next('joined');
+
+  const media = {
+    title: 'Film dari extension',
+    url: 'https://cdn.example.com/video/master.m3u8',
+    kind: 'hls',
+    referer: 'https://site.example.com/',
+    headers: { 'User-Agent': 'MR-Stream', 'Bad Header': 'x', Injected: 'a\r\nb' },
+    subtitles: [
+      { url: 'https://subs.example.com/id.srt', label: 'Indonesian', language: 'id', mimeType: 'application/x-subrip' },
+      { url: 'file:///sdcard/local.srt', label: 'Local' },
+    ],
+    source: { apiName: 'SomeProvider', data: '{"id":1}', episode: 3, season: 1 },
+  };
+
+  guest.send({ type: 'shareMedia', media });
+  assert.equal((await guest.next('error')).code, 'not_host');
+
+  host.send({ type: 'shareMedia', media: { ...media, url: 'javascript:alert(1)' } });
+  assert.equal((await host.next('error')).code, 'bad_request');
+
+  host.send({ type: 'shareMedia', media });
+  const got = (await guest.until('media', (m) => m.media?.title === media.title)).media;
+  assert.equal(got.url, media.url);
+  assert.equal(got.kind, 'hls');
+  assert.equal(got.referer, media.referer);
+  assert.deepEqual(got.headers, { 'User-Agent': 'MR-Stream' }, 'invalid header names and CRLF values are dropped');
+  assert.equal(got.subtitles.length, 1, 'non-http subtitles are dropped');
+  assert.equal(got.source.apiName, 'SomeProvider');
+  assert.match(got.id, /^shared:/);
+
+  // Shared media pauses the room until everyone has loaded it, like a library pick.
+  const state = await host.until('state', (m) => m.state.waitingFor.length > 0);
+  assert.equal(state.state.playing, false);
+
+  host.close();
+  guest.close();
+});
+
 test('messages outside a room are rejected', async () => {
   const c = await connect();
   c.send({ type: 'control', action: 'play' });

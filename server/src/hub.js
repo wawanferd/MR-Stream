@@ -4,6 +4,9 @@ import { Room } from './room.js';
 
 const EMPTY_ROOM_TTL_MS = 30 * 60_000;
 const NAME_MAX = 32;
+const SHARED_URL_MAX = 8_192;
+const SHARED_HEADERS_MAX = 20;
+const SHARED_SUBTITLES_MAX = 30;
 
 class ClientError extends Error {
   constructor(code, message) {
@@ -36,6 +39,70 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
     return value;
   }
 
+  function httpUrl(value, what) {
+    const text = String(value ?? '');
+    let url;
+    try {
+      url = new URL(text);
+    } catch {
+      throw new ClientError('bad_request', `${what} tidak valid`);
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new ClientError('bad_request', `${what} harus http(s)`);
+    if (text.length > SHARED_URL_MAX) throw new ClientError('bad_request', `${what} terlalu panjang`);
+    return text;
+  }
+
+  function cleanHeaders(value) {
+    const headers = {};
+    if (!value || typeof value !== 'object') return headers;
+    for (const [key, val] of Object.entries(value).slice(0, SHARED_HEADERS_MAX)) {
+      if (typeof val !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(key) || val.length > 2_048 || /[\r\n]/.test(val)) continue;
+      headers[key] = val;
+    }
+    return headers;
+  }
+
+  /** Everything here comes from a phone, so only known fields of sane size are passed on to the other members. */
+  function cleanSharedMedia(media) {
+    if (!media || typeof media !== 'object') throw new ClientError('bad_request', 'Data film tidak valid');
+    const kind = ['progressive', 'hls', 'dash'].includes(media.kind) ? media.kind : null;
+    if (!kind) throw new ClientError('bad_request', 'Jenis video tidak didukung');
+    const title = String(media.title ?? '').trim().slice(0, 200);
+    if (!title) throw new ClientError('bad_request', 'Judul film kosong');
+    const subtitles = Array.isArray(media.subtitles) ? media.subtitles.slice(0, SHARED_SUBTITLES_MAX) : [];
+    const source = media.source && typeof media.source === 'object' &&
+      typeof media.source.apiName === 'string' && typeof media.source.data === 'string' && media.source.data.length <= SHARED_URL_MAX
+      ? {
+          apiName: media.source.apiName.slice(0, 100),
+          data: media.source.data,
+          episode: Number.isInteger(media.source.episode) ? media.source.episode : undefined,
+          season: Number.isInteger(media.source.season) ? media.source.season : undefined,
+        }
+      : undefined;
+    return {
+      title,
+      url: httpUrl(media.url, 'Link video'),
+      kind,
+      durationMs: Number.isFinite(media.durationMs) ? media.durationMs : null,
+      headers: cleanHeaders(media.headers),
+      referer: typeof media.referer === 'string' && media.referer ? httpUrl(media.referer, 'Referer') : undefined,
+      poster: typeof media.poster === 'string' && media.poster ? httpUrl(media.poster, 'Poster') : undefined,
+      subtitles: subtitles.flatMap((s) => {
+        try {
+          return [{
+            url: httpUrl(s?.url, 'Subtitle'),
+            label: String(s.label ?? '').slice(0, 100) || 'Subtitle',
+            language: typeof s.language === 'string' ? s.language.slice(0, 16) : undefined,
+            mimeType: typeof s.mimeType === 'string' ? s.mimeType.slice(0, 64) : 'application/x-subrip',
+          }];
+        } catch {
+          return [];
+        }
+      }),
+      source,
+    };
+  }
+
   function guard(ip) {
     if (limiter.isBlocked(ip)) throw new ClientError('rate_limited', 'Terlalu banyak percobaan gagal, coba lagi nanti');
   }
@@ -46,6 +113,11 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
     const media = room.media;
     if (!media) {
       member.send({ type: 'media', media: null });
+      return;
+    }
+    // A link the host's app found through its own extension: everyone gets the same one.
+    if (media.shared) {
+      member.send({ type: 'media', media: { id: media.id, title: media.title, durationMs: media.durationMs, ...media.shared } });
       return;
     }
     try {
@@ -170,6 +242,18 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       for (const m of room.members.values()) sendMedia(room, m);
     },
 
+    /** The host's app shares a link it resolved itself (CloudStream extensions on the phone). */
+    shareMedia(ctx, msg) {
+      const { room, member } = ctx;
+      if (!member.isHost) throw new ClientError('not_host', 'Hanya host yang bisa memilih film');
+      const shared = cleanSharedMedia(msg.media);
+      room.setMedia({ id: `shared:${randomToken().slice(0, 12)}`, title: shared.title, durationMs: shared.durationMs, shared });
+      console.log(`[room ${room.id}] host shared "${shared.title}"`);
+      room.broadcastMembers();
+      room.broadcastState();
+      for (const m of room.members.values()) sendMedia(room, m);
+    },
+
     control(ctx, msg) {
       const { room } = ctx;
       if (!room.media) throw new ClientError('bad_request', 'Belum ada film yang dipilih');
@@ -241,6 +325,7 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
           ctx.send({ type: 'error', code: 'bad_request', message: 'Pesan tidak valid' });
           return;
         }
+        if (process.env.DEBUG_WS && msg?.type !== 'ping') console.log('[ws in]', JSON.stringify({ ...msg, password: msg?.password ? `<${String(msg.password).length} chars>` : undefined }));
         const handler = Object.hasOwn(handlers, msg?.type) ? handlers[msg.type] : null;
         try {
           if (!handler) throw new ClientError('bad_request', `Tipe pesan tidak dikenal: ${msg?.type}`);
