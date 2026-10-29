@@ -267,13 +267,18 @@ Lakukan sekali untuk setiap orang.
 1. **Kamu (host):** buka MR Stream → tab **Buat room** → isi password room, misalnya `popcorn` → **Buat room**.
 2. Di atas layar muncul **kode room**, misalnya `K7M2QX`. Ketuk ikon **share** untuk mengirim kodenya.
    Kirim **password room secara terpisah**.
-3. **Pasangan:** nyalakan Tailscale → buka MR Stream → tab **Gabung room** → masukkan kode dan password → **Gabung**.
+3. **Pasangan:** nyalakan Tailscale (tidak perlu kalau memakai Bagian H) → buka MR Stream → tab **Gabung** → masukkan kode dan password → **Gabung**.
 4. Kalian akan saling melihat avatar di bagian **Penonton**:
    - 🟢 hijau = siap
    - 🟡 kuning = sedang memuat
    - 🔴 merah = macet
 5. **Host:** ketuk **Pilih film** lalu pilih dari baris **Koleksi kamu** (film di mini PC).
 6. Tunggu sampai semua avatar berwarna hijau, lalu tekan **▶ Play**. Film berjalan di kedua HP pada detik yang sama.
+
+### Nonton sendiri
+Mau nonton tanpa pasangan? Buka MR Stream → tab **Sendiri** → **Mulai nonton**. Daftar film langsung terbuka. Pilih film, dan semuanya sama seperti biasa (kualitas, subtitle, extension), hanya tanpa kode room dan password.
+- Tidak ada orang lain yang bisa masuk, walaupun tahu kodenya.
+- Butuh **kode akses server** di Pengaturan, sama seperti membuat room. Kalau pasangan juga ingin bisa nonton sendiri, beri dia `ACCESS_CODE`. Dengan kode itu dia juga bisa membuat room dan memasang extension.
 
 ### Yang perlu diketahui saat menonton
 | | |
@@ -381,6 +386,7 @@ Film diunggah sekali ke cloud. Bandwidth keluar dari R2 gratis, yang dibayar han
 | **Log server** | `C:\MR-Stream\server\logs\server.log`. Boleh dihapus kalau sudah besar |
 | **Data extension** | `C:\MR-Stream\server\data\extensions`. Hapus folder ini untuk mereset semua extension |
 | **Matikan autostart** | `powershell -ExecutionPolicy Bypass -File windows\install-autostart.ps1 -Uninstall` |
+| **Ganti domain / alamat server** | Lihat [H7](#h7-mengganti-alamat-server-bawaan) |
 | **Branch `main`** | Setelah pull request MR-Stream di-merge dan `main` dijadikan default branch di GitHub, jalankan sekali: `cd C:\MR-Stream`, `git fetch`, `git switch main`. Setelah itu `update.ps1` mengambil update dari `main` |
 
 ---
@@ -476,16 +482,20 @@ Domain `mrstream.my.id` tetap terdaftar di penyedia tempat kamu membelinya. Yang
 
 ## H5. Isi aplikasi (HP kamu dan pasangan)
 
-Di **Pengaturan** aplikasi MR Stream:
+APK sudah membawa **alamat bawaan `nonton.mrstream.my.id`** (lihat [H7](#h7-mengganti-alamat-server-bawaan) untuk menggantinya).
+Begitu dipasang, aplikasi langsung masuk ke lobby. Nama otomatis memakai nama HP, misalnya *POCO X6 Pro*.
 
-| Kolom | HP kamu (host) | HP pasangan |
-|---|---|---|
-| Alamat server | `nonton.mrstream.my.id` | `nonton.mrstream.my.id` |
-| Nama kamu | Namamu | Nama mereka |
-| Kode akses server | `ACCESS_CODE` | **Kosongkan** |
+- **HP pasangan:** tidak perlu mengisi apa pun, langsung bisa **Gabung**. Kalau ingin mengganti nama, ketuk ⚙.
+- **HP kamu (host):** ketuk ⚙ **Pengaturan** sekali, lalu isi:
 
-- Tulis alamatnya **tanpa** `:8080` dan tanpa `http://`. Aplikasi otomatis memakai `https://`.
-- Untuk pasangan, cukup kirim **file APK** dan **alamat server**. Tidak ada undangan Tailscale dan tidak perlu memasang aplikasi lain.
+  | Kolom | Isi |
+  |---|---|
+  | Alamat server | Biarkan seperti apa adanya (`nonton.mrstream.my.id`). Kalau dikosongkan, aplikasi juga memakai alamat bawaan |
+  | Nama kamu | Namamu |
+  | Kode akses server | `ACCESS_CODE` |
+
+- Kalau mengetik alamat sendiri, tulis **tanpa** `:8080` dan tanpa `http://`. Aplikasi otomatis memakai `https://`.
+- Untuk pasangan, cukup kirim **file APK**. Tidak ada undangan Tailscale dan tidak perlu memasang aplikasi lain.
 - Setiap kali mau nonton, bagikan **kode room + password room** seperti biasa (Bagian D).
 - Kalau sudah tidak memakai Jellyfin, aplikasi Tailscale di HP boleh dihapus.
 
@@ -500,6 +510,30 @@ Di dashboard Cloudflare, pilih domain **mrstream.my.id**, lalu:
    - Action: **Block**, lalu klik **Deploy**.
    - Kalau sedang ke luar negeri, matikan sementara rule ini.
 3. **Jangan** pasang *Cloudflare Access* (halaman login Zero Trust), *I'm Under Attack mode*, atau *Bot Fight Mode* untuk domain ini. Fitur-fitur itu menampilkan halaman tantangan untuk browser, yang tidak bisa dilewati aplikasi, sehingga aplikasi gagal terhubung.
+
+## H7. Mengganti alamat server bawaan
+
+Alamat bawaan ditanam ke dalam APK saat dibangun di GitHub Actions. Kalau suatu saat domainmu berganti, misalnya menjadi `nobar.domainbaru.com`:
+
+1. **Arahkan domain baru ke mini PC.**
+   1. Ulangi H1 untuk domain baru.
+   2. Di tunnel (Zero Trust → Networks → Tunnels → tunnelmu → **Public Hostname**), tambahkan hostname baru → `HTTP` `127.0.0.1:8080`.
+   3. Hostname lama boleh dibiarkan dulu sampai semua HP sudah memakai APK baru.
+2. **Ganti alamat bawaan aplikasi**, pilih salah satu cara:
+   - **Cara termudah, tanpa mengubah kode:**
+     1. Buka https://github.com/wawanferd/MR-Stream → **Settings → Secrets and variables → Actions** → tab **Variables** → **New repository variable**.
+     2. Isi Name: `MRSTREAM_SERVER_URL`, Value: `nobar.domainbaru.com`, lalu klik **Add variable**.
+     3. Untuk menggantinya lagi nanti, klik ✏️ di variabel itu.
+   - **Lewat file:** ubah baris `MRSTREAM_SERVER_URL=` di `android/gradle.properties` (bisa langsung diedit di GitHub: buka file → ✏️ → **Commit changes**).
+     Kalau variabel GitHub di atas juga diisi, **variabel GitHub yang dipakai**.
+3. **Bangun ulang APK.**
+   1. Buka https://github.com/wawanferd/MR-Stream/actions → **Build** → **Run workflow** → pilih branch `main` → **Run workflow**.
+      Cara 2 (lewat file) otomatis memicu build setelah commit.
+   2. Unduh **mr-stream-debug-apk** dari run yang selesai, lalu pasang di HP kamu dan kirim ke pasangan.
+4. **Selesai.** HP yang masih memakai alamat bawaan (tidak pernah mengetik alamat sendiri di Pengaturan) otomatis pindah ke alamat baru setelah APK baru dipasang.
+   Kalau di Pengaturan pernah diketik alamat sendiri, buka ⚙ lalu kosongkan kolom **Alamat server**, atau isi dengan alamat baru, lalu **Simpan**.
+
+> Alamat bisa berupa domain (`nonton.domain.com`, otomatis `https://`) atau alamat Tailscale (`100.x.y.z:8080`). Isi `MRSTREAM_SERVER_URL` dengan **kosong** kalau ingin aplikasi menanyakan alamat server saat pertama dibuka.
 
 Yang tetap menjaga server: `ACCESS_CODE` (hanya kamu yang bisa membuat room dan memasang extension), password setiap room, dan blokir otomatis setelah 8 kali salah dalam 10 menit (per HP).
 

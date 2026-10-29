@@ -35,6 +35,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - run: chmod +x gradlew
       - run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+        env:
+          # Optional repository variable; when unset the address in android/gradle.properties is used.
+          MRSTREAM_SERVER_URL: ${{ vars.MRSTREAM_SERVER_URL }}
       - uses: actions/upload-artifact@v7
         with:
           name: mr-stream-debug-apk

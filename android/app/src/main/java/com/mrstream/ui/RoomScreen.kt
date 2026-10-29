@@ -142,25 +142,33 @@ private fun RoomTopBar(ui: UiState, onLeave: () -> Unit) {
         IconButton(onClick = onLeave) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Keluar room", tint = Palette.Text)
         }
-        Column(Modifier.weight(1f)) {
-            Eyebrow("Kode room")
-            Text(
-                roomId,
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace),
-            )
-        }
-        ConnectionPill(ui.connection)
-        IconButton(onClick = { clipboard.setText(AnnotatedString(roomId)) }) {
-            Icon(Icons.Filled.ContentCopy, contentDescription = "Salin kode", tint = Palette.TextMuted)
-        }
-        IconButton(onClick = {
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, "Yuk nonton bareng di MR Stream! Kode room: $roomId (password aku kirim terpisah)")
+        if (ui.solo) {
+            Column(Modifier.weight(1f)) {
+                Eyebrow("Mode")
+                Text("Nonton sendiri", style = MaterialTheme.typography.titleLarge)
             }
-            context.startActivity(Intent.createChooser(send, "Bagikan kode room"))
-        }) {
-            Icon(Icons.Filled.Share, contentDescription = "Bagikan", tint = Palette.TextMuted)
+            ConnectionPill(ui.connection)
+        } else {
+            Column(Modifier.weight(1f)) {
+                Eyebrow("Kode room")
+                Text(
+                    roomId,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace),
+                )
+            }
+            ConnectionPill(ui.connection)
+            IconButton(onClick = { clipboard.setText(AnnotatedString(roomId)) }) {
+                Icon(Icons.Filled.ContentCopy, contentDescription = "Salin kode", tint = Palette.TextMuted)
+            }
+            IconButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, "Yuk nonton bareng di MR Stream! Kode room: $roomId (password aku kirim terpisah)")
+                }
+                context.startActivity(Intent.createChooser(send, "Bagikan kode room"))
+            }) {
+                Icon(Icons.Filled.Share, contentDescription = "Bagikan", tint = Palette.TextMuted)
+            }
         }
     }
 }
@@ -277,7 +285,13 @@ private fun RoomDetails(
                     LiveBadge()
                     Spacer(Modifier.width(8.dp))
                 }
-                Eyebrow(host?.let { "Hosted by ${it.name}" } ?: "Room privat")
+                Eyebrow(
+                    when {
+                        ui.solo -> "Nonton sendiri"
+                        host != null -> "Hosted by ${host.name}"
+                        else -> "Room privat"
+                    },
+                )
             }
             Text(
                 ui.media?.title ?: "Belum ada film",
@@ -299,10 +313,12 @@ private fun RoomDetails(
             WaitingBanner(ui.roomState.waitingFor)
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Eyebrow("Penonton · ${ui.members.size}")
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(ui.members, key = { it.id }) { MemberChip(it) }
+        if (!ui.solo) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Eyebrow("Penonton · ${ui.members.size}")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(ui.members, key = { it.id }) { MemberChip(it) }
+                }
             }
         }
 

@@ -124,10 +124,11 @@ Izinkan "Install dari sumber tidak dikenal" kalau diminta.
 
 ## 4. Cara pakai
 
-1. Buka aplikasi lalu isi **Pengaturan**: alamat server (`minipc:8080`), nama, dan *kode akses server*.
-   Kode akses hanya perlu diisi oleh yang membuat room.
+1. Aplikasi sudah membawa alamat server bawaan (`MRSTREAM_SERVER_URL` di `android/gradle.properties`, atau variabel GitHub Actions dengan nama yang sama).
+   Yang membuat room cukup mengisi *kode akses server* di **Pengaturan** (⚙). Alamat dan nama bisa diganti di sana juga.
 2. **Buat room**: buat password, lalu bagikan kode room (tombol share) dan password ke pasangan atau teman.
-3. Mereka memilih **Gabung room**, lalu memasukkan kode dan password.
+3. Mereka memilih **Gabung**, lalu memasukkan kode dan password.
+   Mau nonton sendiri? Pilih tab **Sendiri**: room privat yang tidak bisa dimasuki orang lain.
 4. Host menekan **Pilih film**. Play, pause, dan geser dari siapa pun akan berlaku untuk semua orang.
 5. Putar HP ke posisi miring atau tekan tombol fullscreen untuk layar penuh.
 6. Tekan **Kualitas** di bawah judul film (atau di pojok kanan atas saat layar penuh) untuk mengganti kualitas **di HP kamu saja**.
@@ -183,7 +184,7 @@ cd android && ./gradlew testDebugUnitTest assembleDebug
 
 | Dari HP | Arti |
 |---|---|
-| `{type:"create", accessCode, password, name}` | Buat room, pengirim menjadi host |
+| `{type:"create", accessCode, password, name, solo?}` | Buat room, pengirim menjadi host. `solo: true` = nonton sendiri, hanya pengirim yang bisa (kembali) masuk |
 | `{type:"join", roomId, password, name, hostToken?}` | Masuk room. `hostToken` dipakai untuk kembali sebagai host setelah koneksi putus |
 | `{type:"ping", id, clientTime}` | Sinkronisasi jam |
 | `{type:"setMedia", mediaId}` | Host memilih film |
@@ -193,7 +194,7 @@ cd android && ./gradlew testDebugUnitTest assembleDebug
 
 | Dari server | Arti |
 |---|---|
-| `joined` | Berhasil masuk (`roomId`, `isHost`, `hostToken`) |
+| `joined` | Berhasil masuk (`roomId`, `isHost`, `hostToken`, `solo`) |
 | `state` | `{playing, paused, position, updatedAt, waitingFor}` |
 | `media` | Film dan link khusus untuk HP ini (`url`, `kind`, `subtitles`, `quality`, `qualities`) |
 | `members` | Daftar penonton dan status buffering mereka |
