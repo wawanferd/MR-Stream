@@ -18,6 +18,10 @@ function trimSlash(url) {
 export function loadConfig() {
   const config = {
     port: Number(env.PORT ?? 8080),
+    // Interface to listen on. 127.0.0.1 = reachable only through Cloudflare Tunnel on this PC.
+    host: env.HOST || undefined,
+    // TRUST_PROXY=cloudflare: read the phone's address from CF-Connecting-IP (Cloudflare Tunnel).
+    trustProxy: (env.TRUST_PROXY ?? '').toLowerCase() === 'cloudflare',
     // Shared secret needed to browse the library and create rooms.
     // Room members only need the room password.
     accessCode: env.ACCESS_CODE ?? '',

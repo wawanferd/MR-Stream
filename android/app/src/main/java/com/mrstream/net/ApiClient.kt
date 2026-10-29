@@ -102,5 +102,10 @@ private data class AddedRepo(val url: String, val name: String)
 fun normalizeServerUrl(input: String): String {
     val trimmed = input.trim().trimEnd('/')
     if (trimmed.isEmpty()) return trimmed
-    return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed else "http://$trimmed"
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+    // A bare domain (nonton.mrstream.my.id) is served over HTTPS by Cloudflare Tunnel; an IP,
+    // host:port or single-word name (100.x.y.z:8080, minipc) is a direct connection over Tailscale.
+    val host = trimmed.substringBefore('/')
+    val direct = ':' in host || '.' !in host || host.all { it.isDigit() || it == '.' }
+    return (if (direct) "http://" else "https://") + trimmed
 }

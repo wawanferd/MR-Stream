@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hashPassword } from '../src/auth.js';
+import { clientIp, hashPassword } from '../src/auth.js';
 import { Room } from '../src/room.js';
 
 function makeRoom() {
@@ -100,4 +100,14 @@ test('room pauses when the last member leaves', () => {
   assert.equal(room.state().paused, true);
   assert.equal(room.state().position, 5_000);
   assert.equal(room.emptySince, clock.t);
+});
+
+test('client address comes from Cloudflare only for tunnel traffic on loopback', () => {
+  const req = (remoteAddress, ip) => ({ socket: { remoteAddress }, headers: ip ? { 'cf-connecting-ip': ip } : {} });
+  assert.equal(clientIp(req('127.0.0.1', '36.1.2.3'), true), '36.1.2.3');
+  assert.equal(clientIp(req('::1', '36.1.2.3'), true), '36.1.2.3');
+  assert.equal(clientIp(req('127.0.0.1'), true), '127.0.0.1');
+  // Header ignored when not behind the tunnel, or when it does not come from this machine.
+  assert.equal(clientIp(req('127.0.0.1', '36.1.2.3'), false), '127.0.0.1');
+  assert.equal(clientIp(req('192.168.1.20', '36.1.2.3'), true), '192.168.1.20');
 });

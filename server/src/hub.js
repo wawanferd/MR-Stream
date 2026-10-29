@@ -1,4 +1,4 @@
-import { FailureLimiter, hashPassword, randomRoomId, randomToken, safeEqual } from './auth.js';
+import { FailureLimiter, clientIp, hashPassword, randomRoomId, randomToken, safeEqual } from './auth.js';
 import { normalizeQuality } from './quality.js';
 import { Room } from './room.js';
 
@@ -214,7 +214,7 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
 
     handleConnection(ws, req) {
       const ctx = {
-        ip: req.socket.remoteAddress ?? 'unknown',
+        ip: clientIp(req, config.trustProxy),
         room: null,
         member: null,
         send(message) {

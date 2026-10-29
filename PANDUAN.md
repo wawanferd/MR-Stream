@@ -22,6 +22,7 @@ Ikuti urutannya dari atas ke bawah. Perkiraan waktu: **±1 jam**, sebagian besar
 - [Bagian E: Extension, sumber film tambahan (opsional)](#bagian-e-extension-sumber-film-tambahan-opsional)
 - [Bagian F: Film di Cloudflare R2 (opsional)](#bagian-f-film-di-cloudflare-r2-opsional)
 - [Bagian G: Perawatan](#bagian-g-perawatan)
+- [Bagian H: Tanpa Tailscale, pakai domain sendiri lewat Cloudflare (opsional)](#bagian-h-tanpa-tailscale-pakai-domain-sendiri-lewat-cloudflare-opsional)
 - [Kalau ada masalah](#kalau-ada-masalah)
 - [Lampiran: catatan yang perlu disimpan](#lampiran-catatan-yang-perlu-disimpan)
 
@@ -61,6 +62,8 @@ Ikuti urutannya dari atas ke bawah. Perkiraan waktu: **±1 jam**, sebagian besar
 
 > **Mengetik perintah di mana?** Hampir semua perintah diketik di **Terminal (Admin)**.
 > Caranya: klik kanan tombol **Start**, pilih **Terminal (Admin)** (di Windows 10 namanya *Windows PowerShell (Admin)*), lalu klik **Yes**.
+
+> **Tidak mau memasang Tailscale di HP?** Kalau film diambil dari **extension** atau **Cloudflare R2**, HP bisa terhubung lewat domainmu sendiri (misalnya `nonton.mrstream.my.id`) memakai Cloudflare Tunnel. Lihat [Bagian H](#bagian-h-tanpa-tailscale-pakai-domain-sendiri-lewat-cloudflare-opsional).
 
 > Siapkan catatan (lihat [Lampiran](#lampiran-catatan-yang-perlu-disimpan)). Selama setup kamu akan mendapat beberapa alamat dan password yang perlu disimpan.
 
@@ -382,6 +385,126 @@ Film diunggah sekali ke cloud. Bandwidth keluar dari R2 gratis, yang dibayar han
 
 ---
 
+# Bagian H: Tanpa Tailscale, pakai domain sendiri lewat Cloudflare (opsional)
+
+Dengan cara ini, **HP kamu dan pasangan tidak perlu memasang Tailscale.** Aplikasi cukup diisi alamat `nonton.mrstream.my.id`.
+Mini PC membuat terowongan keluar ke Cloudflare (*Cloudflare Tunnel*), jadi kamu tetap **tidak perlu membuka port router**, dan cara ini tetap bekerja walaupun internet rumah memakai CGNAT.
+
+```
+ HP kamu / HP pasangan ──https──▶ Cloudflare ◀══ terowongan keluar ══ mini PC (cloudflared → server MR-Stream :8080)
+          │
+          └──── video langsung dari extension (archive.org, dll.) atau Cloudflare R2, tidak lewat mini PC
+```
+
+| Sumber film | Tanpa Tailscale di HP? |
+|---|---|
+| **Extension** (Bagian E) | ✅ Bisa |
+| **Cloudflare R2** (Bagian F) | ✅ Bisa |
+| **Jellyfin** di mini PC | ❌ Tidak. Video dari Jellyfin jangan dilewatkan Cloudflare Tunnel. Aturan Cloudflare (paket gratis) melarang streaming video lewat jalur ini, dan akunmu bisa dibatasi. Untuk film koleksi sendiri, unggah ke **R2**. Atau, kalau ingin tetap memakai Jellyfin, pertahankan Tailscale di HP (Bagian B1 & C) |
+
+> Kalau belum mengikuti Bagian A–C, kamu boleh **melewati** A2 (Tailscale), A3 (Jellyfin), B1, dan langkah Tailscale di C.
+> Kerjakan A1 dan A4, lalu lanjut ke sini.
+
+## H1. Pindahkan DNS domain ke Cloudflare
+
+Domain `mrstream.my.id` tetap terdaftar di penyedia tempat kamu membelinya. Yang dipindah hanya **pengelola DNS**-nya, lewat penggantian *nameserver*. Biayanya gratis.
+
+1. Daftar atau login di **https://dash.cloudflare.com**.
+2. Klik **Add a domain** (atau *Onboard a domain*), ketik **`mrstream.my.id`**, pilih **Quick scan for DNS records**, lalu klik **Continue**.
+3. Pilih paket **Free**, lalu klik **Continue**. Daftar DNS yang ditemukan boleh dibiarkan, lalu klik **Continue** lagi.
+4. Cloudflare menampilkan **2 nameserver**, misalnya `ada.ns.cloudflare.com` dan `kirk.ns.cloudflare.com`. **Salin keduanya.** Nama milikmu bisa berbeda.
+5. Buka panel tempat kamu membeli domain (misalnya Niagahoster, Rumahweb, Domainesia, atau IDCloudHost), lalu:
+   1. Pilih domain **mrstream.my.id**, lalu buka menu **Nameserver** (kadang disebut *Kelola DNS* atau *Ubah Nameserver*).
+   2. Pilih **Gunakan nameserver sendiri / custom**.
+   3. Isi **Nameserver 1** dan **2** dengan nameserver Cloudflare tadi. **Hapus** nameserver lain (NS 3, NS 4) kalau ada.
+   4. Simpan.
+   > Kalau di panel ada **DNSSEC** yang aktif, **matikan dulu**. Kalau tidak, domain tidak bisa dibuka setelah pindah ke Cloudflare.
+   > Domain `.my.id` harus sudah **terverifikasi** (biasanya dengan KTP). Kalau penggantian nameserver ditolak, selesaikan verifikasinya dulu di penyedia domain.
+6. Kembali ke Cloudflare, lalu klik **Check nameservers now**. Tunggu sampai muncul status **Active**. Biasanya butuh 5–60 menit, paling lama 24 jam. Cloudflare juga mengirim email saat domainmu aktif.
+
+## H2. Buat Cloudflare Tunnel di mini PC
+
+1. Di dashboard Cloudflare, buka **Zero Trust**, lalu **Networks → Tunnels**. Di dashboard versi baru, menunya juga bisa ada di **Networking → Tunnels**.
+   Kalau baru pertama kali membuka Zero Trust, kamu akan diminta membuat *team name* (bebas, misalnya `mrstream`) dan memilih paket **Free**.
+2. Klik **Create a tunnel**, lalu pilih **Cloudflared**.
+3. Beri nama, misalnya **`minipc-rumah`**, lalu klik **Save tunnel**.
+4. Di bagian *Choose your environment*, pilih **Windows** dan **64-bit**:
+   1. Unduh **cloudflared** lewat link di halaman itu, lalu instal (klik Next sampai selesai).
+   2. Salin perintah di kotak yang berawalan `cloudflared.exe service install eyJ...`.
+   3. Tempel dan jalankan di **Terminal (Admin)** mini PC.
+      Kalau muncul *cloudflared is not recognized*, jalankan dulu `cd "C:\Program Files (x86)\cloudflared"`, lalu ulangi perintahnya.
+   > Teks panjang `eyJ...` itu adalah kunci tunnel. **Jangan dibagikan.**
+5. Tunggu sampai di bawah halaman muncul *Connectors* dengan status **Connected**, lalu klik **Next**.
+   cloudflared sekarang terpasang sebagai *service* Windows dan menyala otomatis setiap Windows menyala.
+6. Di bagian **Public hostname** (atau *Route traffic*), isi:
+   | Kolom | Isi |
+   |---|---|
+   | Subdomain | `nonton` |
+   | Domain | `mrstream.my.id` |
+   | Path | *(kosongkan)* |
+   | Service Type | `HTTP` |
+   | URL | `127.0.0.1:8080` |
+7. Klik **Save** (atau *Complete setup*). Cloudflare otomatis membuat DNS `nonton.mrstream.my.id` dan sertifikat HTTPS-nya.
+
+> WebSocket (dipakai untuk sinkronisasi) sudah otomatis didukung, tidak perlu disetel.
+
+## H3. Ubah konfigurasi server
+
+1. Di Terminal (Admin): `notepad C:\MR-Stream\server\.env`
+2. Tambahkan dua baris ini (atau hapus tanda `#` di depannya kalau sudah ada):
+   ```
+   HOST=127.0.0.1
+   TRUST_PROXY=cloudflare
+   ```
+   | Baris | Gunanya |
+   |---|---|
+   | `HOST=127.0.0.1` | Server hanya bisa dihubungi lewat tunnel. Orang lain di WiFi yang sama tidak bisa langsung masuk |
+   | `TRUST_PROXY=cloudflare` | Lewat tunnel, semua koneksi terlihat datang dari mini PC sendiri. Dengan baris ini, server membaca alamat asli setiap HP dari Cloudflare. Jadi kalau ada orang yang salah memasukkan password berkali-kali, **hanya dia** yang diblokir, bukan kamu dan pasangan |
+3. Kalau **tidak** memakai Jellyfin, beri tanda `#` di depan semua baris `JELLYFIN_...`, misalnya `#JELLYFIN_URL=http://localhost:8096`.
+4. Pastikan **`ACCESS_CODE` panjang dan sulit ditebak**, minimal 16 karakter, misalnya `KopiSenja-Hujan-2026-Bintang`. Sekarang server bisa dijangkau dari internet.
+5. Simpan, lalu jalankan:
+   ```powershell
+   cd C:\MR-Stream
+   powershell -ExecutionPolicy Bypass -File windows\install-autostart.ps1
+   ```
+   Hasilnya harus `BERHASIL...`. Baris *Alamat server ... 100.x.y.z:8080* boleh diabaikan.
+
+## H4. Tes dari HP
+
+1. **Matikan WiFi** di HP supaya benar-benar lewat internet luar (data seluler).
+2. Buka Chrome dan masuk ke **`https://nonton.mrstream.my.id/api/health`**. Harus muncul `"ok":true`.
+
+## H5. Isi aplikasi (HP kamu dan pasangan)
+
+Di **Pengaturan** aplikasi MR Stream:
+
+| Kolom | HP kamu (host) | HP pasangan |
+|---|---|---|
+| Alamat server | `nonton.mrstream.my.id` | `nonton.mrstream.my.id` |
+| Nama kamu | Namamu | Nama mereka |
+| Kode akses server | `ACCESS_CODE` | **Kosongkan** |
+
+- Tulis alamatnya **tanpa** `:8080` dan tanpa `http://`. Aplikasi otomatis memakai `https://`.
+- Untuk pasangan, cukup kirim **file APK** dan **alamat server**. Tidak ada undangan Tailscale dan tidak perlu memasang aplikasi lain.
+- Setiap kali mau nonton, bagikan **kode room + password room** seperti biasa (Bagian D).
+- Kalau sudah tidak memakai Jellyfin, aplikasi Tailscale di HP boleh dihapus.
+
+## H6. Pengamanan tambahan (disarankan)
+
+Di dashboard Cloudflare, pilih domain **mrstream.my.id**, lalu:
+
+1. **SSL/TLS → Edge Certificates**: aktifkan **Always Use HTTPS**.
+2. **Security → WAF → Custom rules → Create rule**: blokir akses dari luar Indonesia.
+   - Nama: `Hanya Indonesia`.
+   - Field **Country**, operator **does not equal**, value **Indonesia**.
+   - Action: **Block**, lalu klik **Deploy**.
+   - Kalau sedang ke luar negeri, matikan sementara rule ini.
+3. **Jangan** pasang *Cloudflare Access* (halaman login Zero Trust), *I'm Under Attack mode*, atau *Bot Fight Mode* untuk domain ini. Fitur-fitur itu menampilkan halaman tantangan untuk browser, yang tidak bisa dilewati aplikasi, sehingga aplikasi gagal terhubung.
+
+Yang tetap menjaga server: `ACCESS_CODE` (hanya kamu yang bisa membuat room dan memasang extension), password setiap room, dan blokir otomatis setelah 8 kali salah dalam 10 menit (per HP).
+
+---
+
 ## Kalau ada masalah
 
 | Gejala | Penyebab & solusi |
@@ -399,6 +522,11 @@ Film diunggah sekali ke cloud. Bandwidth keluar dari R2 gratis, yang dibayar han
 | Subtitle tidak muncul | Ketuk ikon **CC**. Subtitle berupa gambar (PGS dari Blu-ray) tidak didukung, pakai file `.srt` |
 | Extension tidak muncul di *Pilih film* | Buka 🧩, lalu cek tulisan "Gagal dimuat". Ketuk ↻. Pastikan mini PC terhubung ke internet |
 | Setelah mati listrik, tidak bisa diakses | Atur BIOS *Restore on AC Power Loss → Power On* (A1). Tailscale, Jellyfin, dan server akan menyala sendiri |
+| *(Bagian H)* Chrome di HP menampilkan *This site can't be reached* atau `DNS_PROBE...` | Domain belum **Active** di Cloudflare (H1). Cek nameserver di penyedia domain, lalu tunggu |
+| *(Bagian H)* Cloudflare **Error 1033** | cloudflared di mini PC mati. Di Terminal (Admin): `Restart-Service cloudflared`. Cek juga status tunnel di dashboard (harus *Healthy*) |
+| *(Bagian H)* Cloudflare **502 Bad Gateway** | Tunnel jalan, tapi server MR-Stream mati atau URL di Public hostname salah. URL harus `127.0.0.1:8080` dengan type `HTTP`. Cek http://127.0.0.1:8080/api/health di mini PC |
+| *(Bagian H)* Browser HP bisa membuka `/api/health`, tapi aplikasi gagal terhubung | Alamat di aplikasi harus `nonton.mrstream.my.id`, tanpa `:8080`. Matikan juga Bot Fight Mode, Under Attack mode, atau Cloudflare Access (H6) |
+| *(Bagian H)* Semua orang kena "Terlalu banyak percobaan gagal" | `TRUST_PROXY=cloudflare` belum ada di `.env` (H3). Tambahkan, lalu jalankan ulang `install-autostart.ps1` |
 | Pasangan tidak bisa terhubung | Undangan *Share* Tailscale belum diterima, Tailscale di HP-nya belum aktif, atau alamat server di aplikasinya salah |
 
 ---
@@ -410,11 +538,12 @@ Isi dan simpan di tempat aman. **Jangan bagikan** baris yang bertanda 🔒.
 | Item | Nilai |
 |---|---|
 | IP Tailscale mini PC | `100.___.___.___` |
-| Alamat server (untuk aplikasi) | `100.___.___.___:8080` |
+| Alamat server (untuk aplikasi) | `100.___.___.___:8080`, atau `nonton.mrstream.my.id` (Bagian H) |
+| Akun Cloudflare 🔒 | email: ________ |
 | Akun admin Jellyfin 🔒 | user: ________ / pass: ________ |
 | User Jellyfin `nobar` 🔒 | pass: ________ |
 | `ACCESS_CODE` 🔒 | ________ |
 | Password room (boleh diganti setiap nonton) | ________ |
 | *(Opsional)* R2 Account ID / bucket | ________ / ________ |
 
-**Yang dibagikan ke pasangan:** undangan Tailscale, file APK, alamat server, lalu **kode room + password room** setiap kali mau nonton.
+**Yang dibagikan ke pasangan:** undangan Tailscale (tidak perlu kalau memakai Bagian H), file APK, alamat server, lalu **kode room + password room** setiap kali mau nonton.

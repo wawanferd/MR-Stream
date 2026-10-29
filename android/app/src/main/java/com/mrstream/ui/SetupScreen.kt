@@ -49,14 +49,14 @@ fun SetupScreen(
         Eyebrow("Pengaturan")
         Text("Sambungkan ke\nmini PC kamu", style = MaterialTheme.typography.displaySmall)
         Text(
-            "Alamat server MR-Stream di mini PC, lewat Tailscale. Contoh: minipc:8080 atau 100.64.12.34:8080",
+            "Alamat server MR-Stream. Domain sendiri (Cloudflare Tunnel), contoh: nonton.mrstream.my.id. Lewat Tailscale: 100.64.12.34:8080",
             color = Palette.TextMuted,
         )
         OutlinedTextField(
             value = url,
             onValueChange = { url = it },
             label = { Text("Alamat server") },
-            placeholder = { Text("http://minipc:8080") },
+            placeholder = { Text("nonton.mrstream.my.id") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             colors = fieldColors(),
