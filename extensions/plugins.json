@@ -1,0 +1,15 @@
+[
+  {
+    "name": "Internet Archive",
+    "internalName": "internet-archive",
+    "url": "internet-archive.js",
+    "version": 1,
+    "apiVersion": 1,
+    "status": 1,
+    "authors": ["MR-Stream"],
+    "description": "Film & serial TV klasik domain publik dari archive.org (Chaplin, film noir, sci-fi lawas, kartun, serial TV 1950-an).",
+    "language": "en",
+    "tvTypes": ["Movie", "TvSeries"],
+    "iconUrl": "https://archive.org/images/glogo.png"
+  }
+]

@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import WebSocket from 'ws';
+import { createServer } from '../src/index.js';
+import { libraryFromSources } from '../src/library.js';
+
+const released = [];
+const fakeSource = {
+  async list() {
+    return [{ id: 'jf:42', title: 'Film Kita', year: 2024, durationMs: 7_200_000, source: 'jellyfin', posterUrl: null }];
+  },
+  async describe(id) {
+    if (id !== '42') throw new Error('not found');
+    return { title: 'Film Kita', durationMs: 7_200_000 };
+  },
+  async resolve(id, { quality }) {
+    const session = Math.random().toString(36).slice(2);
+    return {
+      url: `http://minipc:8096/Videos/${id}/stream?static=true&playSessionId=${session}&q=${quality}`,
+      kind: 'progressive',
+      subtitles: [],
+      durationMs: 7_200_000,
+      quality,
+      qualities: ['original', '1080p', '720p', '480p'],
+      release: async () => released.push(session),
+    };
+  },
+};
+
+const config = { accessCode: 'kode-akses-123', maxRooms: 5 };
+let server;
+let base;
+
+before(async () => {
+  ({ server } = createServer({ config, library: libraryFromSources({ jf: fakeSource }) }));
+  await new Promise((resolve) => server.listen(0, resolve));
+  base = `127.0.0.1:${server.address().port}`;
+});
+
+after(() => server.close());
+
+/** Minimal client that queues incoming messages so tests can await them in order. */
+async function connect() {
+  const ws = new WebSocket(`ws://${base}/ws`);
+  const queue = [];
+  const waiters = [];
+  ws.on('message', (data) => {
+    const msg = JSON.parse(data.toString());
+    const i = waiters.findIndex((w) => w.type === msg.type);
+    if (i >= 0) waiters.splice(i, 1)[0].resolve(msg);
+    else queue.push(msg);
+  });
+  await new Promise((resolve, reject) => {
+    ws.once('open', resolve);
+    ws.once('error', reject);
+  });
+  return {
+    send: (msg) => ws.send(JSON.stringify(msg)),
+    next(type) {
+      const i = queue.findIndex((m) => m.type === type);
+      if (i >= 0) return Promise.resolve(queue.splice(i, 1)[0]);
+      return new Promise((resolve) => waiters.push({ type, resolve }));
+    },
+    /** Waits for the first `type` message matching `predicate`, skipping older ones. */
+    async until(type, predicate) {
+      for (;;) {
+        const msg = await this.next(type);
+        if (predicate(msg)) return msg;
+      }
+    },
+    close: () => ws.close(),
+  };
+}
+
+test('health and library endpoints', async () => {
+  const health = await (await fetch(`http://${base}/api/health`)).json();
+  assert.deepEqual(health.sources, ['jf']);
+
+  assert.equal((await fetch(`http://${base}/api/library`)).status, 401);
+  const lib = await (await fetch(`http://${base}/api/library`, { headers: { 'X-Access-Code': config.accessCode } })).json();
+  assert.equal(lib.items[0].title, 'Film Kita');
+});
+
+test('full watch-party flow', async () => {
+  const host = await connect();
+
+  host.send({ type: 'create', accessCode: 'salah', password: 'rahasia', name: 'Wawan' });
+  assert.equal((await host.next('error')).code, 'bad_access_code');
+
+  host.send({ type: 'create', accessCode: config.accessCode, password: 'rahasia', name: 'Wawan' });
+  const joined = await host.next('joined');
+  assert.equal(joined.isHost, true);
+  assert.match(joined.roomId, /^[A-Z0-9]{6}$/);
+  assert.ok(joined.hostToken);
+
+  const guest = await connect();
+  guest.send({ type: 'join', roomId: joined.roomId, password: 'bukan', name: 'Pasangan' });
+  assert.equal((await guest.next('error')).code, 'bad_credentials');
+  guest.send({ type: 'join', roomId: joined.roomId.toLowerCase(), password: 'rahasia', name: 'Pasangan', quality: '720p' });
+  const guestJoined = await guest.next('joined');
+  assert.equal(guestJoined.isHost, false);
+  assert.equal(guestJoined.hostToken, undefined);
+
+  guest.send({ type: 'setMedia', mediaId: 'jf:42' });
+  assert.equal((await guest.next('error')).code, 'not_host');
+
+  host.send({ type: 'setMedia', mediaId: 'jf:42' });
+  const hostMedia = await host.until('media', (m) => m.media);
+  const guestMedia = await guest.until('media', (m) => m.media);
+  assert.equal(hostMedia.media.title, 'Film Kita');
+  assert.notEqual(hostMedia.media.url, guestMedia.media.url, 'each member gets its own play session');
+  assert.equal(hostMedia.media.quality, 'original');
+  assert.equal(guestMedia.media.quality, '720p', 'quality from join is used');
+  assert.deepEqual(guestMedia.media.qualities, ['original', '1080p', '720p', '480p']);
+
+  // Host presses play while the guest is still loading: room waits.
+  host.send({ type: 'status', buffering: false });
+  host.send({ type: 'control', action: 'play', position: 0 });
+  const waiting = await host.until('state', (m) => !m.state.paused);
+  assert.equal(waiting.state.playing, false);
+  assert.deepEqual(waiting.state.waitingFor, ['Pasangan']);
+
+  guest.send({ type: 'status', buffering: false });
+  const playing = await guest.until('state', (m) => m.state.playing);
+  assert.equal(playing.state.position, 0);
+
+  guest.send({ type: 'control', action: 'seek', position: 85_000 });
+  const seeked = await host.until('state', (m) => m.state.position === 85_000);
+  assert.equal(seeked.state.playing, true);
+
+  // Guest switches to 480p: only the guest gets a new stream, and the room waits for it to reload.
+  guest.send({ type: 'setQuality', quality: '480p' });
+  const reloaded = await guest.until('media', (m) => m.media?.quality === '480p');
+  assert.match(reloaded.media.url, /q=480p/);
+  const waitingForReload = await host.until('state', (m) => m.state.waitingFor.includes('Pasangan'));
+  assert.equal(waitingForReload.state.playing, false);
+  guest.send({ type: 'status', buffering: false });
+  await host.until('state', (m) => m.state.playing);
+
+  host.send({ type: 'ping', id: 7, clientTime: 123 });
+  const pong = await host.next('pong');
+  assert.equal(pong.id, 7);
+  assert.equal(pong.clientTime, 123);
+  assert.equal(typeof pong.serverTime, 'number');
+
+  // Host reconnects with its token and is host again.
+  host.close();
+  await guest.until('members', (m) => m.members.length === 1);
+  const host2 = await connect();
+  host2.send({ type: 'join', roomId: joined.roomId, password: 'rahasia', name: 'Wawan', hostToken: joined.hostToken });
+  assert.equal((await host2.next('joined')).isHost, true);
+  assert.equal((await host2.until('media', (m) => m.media)).media.title, 'Film Kita');
+
+  assert.ok(released.length >= 1, 'leaving releases the Jellyfin play session');
+  guest.close();
+  host2.close();
+});
+
+test('messages outside a room are rejected', async () => {
+  const c = await connect();
+  c.send({ type: 'control', action: 'play' });
+  assert.equal((await c.next('error')).code, 'not_in_room');
+  c.send({ type: '__proto__' });
+  assert.equal((await c.next('error')).code, 'bad_request');
+  c.close();
+});

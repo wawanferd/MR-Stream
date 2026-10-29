@@ -1,0 +1,6 @@
+{
+  "name": "MR-Stream Bawaan",
+  "description": "Extension resmi yang ikut terpasang bersama MR-Stream. Hanya sumber legal.",
+  "manifestVersion": 1,
+  "pluginLists": ["plugins.json"]
+}
