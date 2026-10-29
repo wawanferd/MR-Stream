@@ -5,6 +5,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// Server address a fresh install starts with, so it can be used right away.
+// Change it in android/gradle.properties, or set the MRSTREAM_SERVER_URL variable in GitHub
+// (Settings > Secrets and variables > Actions > Variables), which wins over gradle.properties.
+val defaultServerUrl = listOf(
+    providers.environmentVariable("MRSTREAM_SERVER_URL").orNull,
+    providers.gradleProperty("MRSTREAM_SERVER_URL").orNull,
+).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+require(defaultServerUrl.none { it == '"' || it == '\\' || it.isWhitespace() }) {
+    "MRSTREAM_SERVER_URL must be a plain address such as nonton.example.com"
+}
+
 android {
     namespace = "com.mrstream"
     compileSdk = 35
@@ -15,6 +26,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultServerUrl\"")
     }
 
     buildTypes {
@@ -37,6 +49,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

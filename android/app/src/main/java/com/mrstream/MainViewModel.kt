@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.UUID
 
 enum class Screen { Setup, Lobby, Room }
 
@@ -63,6 +64,8 @@ data class UiState(
     val quality: String = Quality.ORIGINAL,
     /** Suggested lower quality after repeated stalls, or null. */
     val qualityHint: String? = null,
+    /** Watching alone: a private room nobody else can join. */
+    val solo: Boolean = false,
 )
 
 /**
@@ -123,6 +126,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var roomId: String? = null
     private var roomPassword: String = ""
     private var hostToken: String? = null
+    private var solo = false
 
     private var roomState: RoomState? = null
     private var currentMedia: Media? = null
@@ -168,7 +172,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Settings & lobby ----
 
     fun saveSettings(serverUrl: String, displayName: String, accessCode: String) {
-        val url = normalizeServerUrl(serverUrl)
+        val url = normalizeServerUrl(serverUrl).ifBlank { Prefs.DEFAULT_SERVER_URL }
         prefs.serverUrl = url
         prefs.displayName = displayName.trim()
         prefs.accessCode = accessCode.trim()
@@ -193,13 +197,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startSession(roomId = null, password = password)
     }
 
+    /** Watch on your own: the same player and library, in a room only this phone can enter. */
+    fun watchAlone() {
+        if (prefs.accessCode.isBlank()) {
+            _ui.update { it.copy(error = "Isi kode akses server di Pengaturan untuk nonton sendiri") }
+            return
+        }
+        startSession(roomId = null, password = UUID.randomUUID().toString(), solo = true)
+    }
+
     fun joinRoom(code: String, password: String) = startSession(roomId = code.trim().uppercase(), password = password)
 
     fun dismissError() = _ui.update { it.copy(error = null) }
 
-    private fun startSession(roomId: String?, password: String) {
+    private fun startSession(roomId: String?, password: String, solo: Boolean = false) {
         closeSession()
         this.roomId = roomId
+        this.solo = solo
         roomPassword = password
         hostToken = null
         val client = SyncClient(prefs.serverUrl, viewModelScope, clock) { helloMessage() }
@@ -218,6 +232,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (id == null) {
             put("type", "create")
             put("accessCode", prefs.accessCode)
+            if (solo) put("solo", true)
         } else {
             put("type", "join")
             put("roomId", id)
@@ -247,6 +262,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 showLibrary = false,
                 fullscreen = false,
                 qualityHint = null,
+                solo = false,
                 connection = ConnectionState.Closed,
             )
         }
@@ -270,8 +286,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 roomId = event.roomId
                 event.hostToken?.let { hostToken = it }
                 _ui.update {
-                    it.copy(screen = Screen.Room, busy = false, roomId = event.roomId, isHost = event.isHost, error = null)
+                    // Watching alone starts by picking a movie; reconnects keep whatever is on screen.
+                    val firstJoin = it.screen != Screen.Room
+                    it.copy(
+                        screen = Screen.Room,
+                        busy = false,
+                        roomId = event.roomId,
+                        isHost = event.isHost,
+                        solo = event.solo,
+                        showLibrary = it.showLibrary || (firstJoin && event.solo && currentMedia == null),
+                        error = null,
+                    )
                 }
+                if (_ui.value.showLibrary) library.ensureLoaded()
                 // The server assumes a (re)joining member is still loading; tell it where we really are.
                 reportedBuffering = null
                 updateBufferingReport()

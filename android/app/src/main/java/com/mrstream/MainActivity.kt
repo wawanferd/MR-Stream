@@ -28,6 +28,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mrstream.data.Prefs
 import com.mrstream.ui.LibraryScreen
 import com.mrstream.ui.LobbyScreen
 import com.mrstream.ui.MRStreamTheme
@@ -97,13 +98,20 @@ private fun App(viewModel: MainViewModel) {
             .background(Palette.Background),
     ) {
         when (ui.screen) {
-            Screen.Setup -> SetupScreen(ui.serverUrl, ui.displayName, ui.accessCode, viewModel::saveSettings)
+            Screen.Setup -> SetupScreen(
+                serverUrl = ui.serverUrl,
+                displayName = ui.displayName,
+                accessCode = ui.accessCode,
+                defaultServerUrl = Prefs.DEFAULT_SERVER_URL,
+                onSave = viewModel::saveSettings,
+            )
 
             Screen.Lobby -> LobbyScreen(
                 displayName = ui.displayName,
                 busy = ui.busy,
                 onJoin = viewModel::joinRoom,
                 onCreate = viewModel::createRoom,
+                onSolo = viewModel::watchAlone,
                 onSettings = viewModel::openSettings,
             )
 

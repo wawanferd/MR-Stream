@@ -29,10 +29,11 @@ const fakeSource = {
 
 const config = { accessCode: 'kode-akses-123', maxRooms: 5 };
 let server;
+let hub;
 let base;
 
 before(async () => {
-  ({ server } = createServer({ config, library: libraryFromSources({ jf: fakeSource }) }));
+  ({ server, hub } = createServer({ config, library: libraryFromSources({ jf: fakeSource }) }));
   await new Promise((resolve) => server.listen(0, resolve));
   base = `127.0.0.1:${server.address().port}`;
 });
@@ -154,6 +155,30 @@ test('full watch-party flow', async () => {
   assert.ok(released.length >= 1, 'leaving releases the Jellyfin play session');
   guest.close();
   host2.close();
+});
+
+test('solo room: only its own viewer can (re)join, and it closes on leave', async () => {
+  const viewer = await connect();
+  viewer.send({ type: 'create', accessCode: config.accessCode, password: 'acak-1234', name: 'Wawan', solo: true });
+  const joined = await viewer.next('joined');
+  assert.equal(joined.solo, true);
+  assert.equal(joined.isHost, true);
+
+  // Even with the right password nobody else gets in.
+  const other = await connect();
+  other.send({ type: 'join', roomId: joined.roomId, password: 'acak-1234', name: 'Orang lain' });
+  assert.equal((await other.next('error')).code, 'bad_credentials');
+  other.close();
+
+  // The viewer itself can reconnect with its host token.
+  viewer.close();
+  const again = await connect();
+  again.send({ type: 'join', roomId: joined.roomId, password: 'acak-1234', name: 'Wawan', hostToken: joined.hostToken });
+  assert.equal((await again.next('joined')).solo, true);
+
+  again.send({ type: 'leave' });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(hub.rooms.has(joined.roomId), false, 'solo room is removed once its viewer leaves');
 });
 
 test('messages outside a room are rejected', async () => {

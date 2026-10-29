@@ -90,6 +90,7 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       memberId: member.id,
       isHost,
       hostToken: isHost ? room.hostToken : undefined,
+      solo: room.solo,
     });
     room.broadcastMembers();
     room.broadcastState();
@@ -126,9 +127,10 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       let id;
       do id = randomRoomId();
       while (rooms.has(id));
-      const room = new Room({ id, password: hashPassword(password), hostToken: randomToken(), now });
+      const solo = msg.solo === true;
+      const room = new Room({ id, password: hashPassword(password), hostToken: randomToken(), solo, now });
       rooms.set(id, room);
-      console.log(`[room ${id}] created by ${name}`);
+      console.log(`[room ${id}] ${solo ? 'solo room' : 'created'} by ${name}`);
       enterRoom(ctx, room, name, true, normalizeQuality(msg.quality));
     },
 
@@ -138,11 +140,11 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       const name = cleanName(msg.name);
       const room = rooms.get(String(msg.roomId ?? '').trim().toUpperCase());
       // Same error for unknown room and wrong password, so room codes cannot be probed.
-      if (!room || !room.checkPassword(msg.password ?? '')) {
+      const isHost = Boolean(room) && typeof msg.hostToken === 'string' && safeEqual(msg.hostToken, room.hostToken);
+      if (!room || !room.checkPassword(msg.password ?? '') || (room.solo && !isHost)) {
         limiter.fail(ctx.ip);
         throw new ClientError('bad_credentials', 'Kode room atau password salah');
       }
-      const isHost = typeof msg.hostToken === 'string' && safeEqual(msg.hostToken, room.hostToken);
       enterRoom(ctx, room, name, isHost, normalizeQuality(msg.quality));
     },
 
@@ -202,7 +204,13 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
     },
 
     leave(ctx) {
+      const { room } = ctx;
       leaveRoom(ctx);
+      // Nobody else can join a solo room, so free its slot as soon as its viewer leaves.
+      if (room?.solo && room.members.size === 0 && rooms.get(room.id) === room) {
+        room.dispose();
+        rooms.delete(room.id);
+      }
       ctx.close();
     },
   };

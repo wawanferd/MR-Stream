@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -57,6 +58,7 @@ fun LobbyScreen(
     busy: Boolean,
     onJoin: (code: String, password: String) -> Unit,
     onCreate: (password: String) -> Unit,
+    onSolo: () -> Unit,
     onSettings: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
@@ -102,11 +104,15 @@ fun LobbyScreen(
         )
 
         Spacer(Modifier.height(32.dp))
-        SegmentedTabs(listOf("Gabung room", "Buat room"), selected = tab, onSelect = { tab = it })
+        SegmentedTabs(listOf("Gabung", "Buat room", "Sendiri"), selected = tab, onSelect = { tab = it })
         Spacer(Modifier.height(16.dp))
 
         AnimatedContent(targetState = tab, label = "lobby-tab") { selected ->
-            if (selected == 0) JoinCard(busy, onJoin) else CreateCard(busy, onCreate)
+            when (selected) {
+                0 -> JoinCard(busy, onJoin)
+                1 -> CreateCard(busy, onCreate)
+                else -> SoloCard(busy, onSolo)
+            }
         }
     }
 }
@@ -189,6 +195,24 @@ private fun CreateCard(busy: Boolean, onCreate: (String) -> Unit) {
             loading = busy,
             onClick = { onCreate(password) },
             leading = { Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun SoloCard(busy: Boolean, onSolo: () -> Unit) {
+    LobbyCard {
+        Text("Nonton sendiri", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Pilih film lalu tonton sendiri, tanpa kode room dan password. Tidak ada orang lain yang bisa ikut masuk.",
+            color = Palette.TextMuted,
+        )
+        GradientButton(
+            text = "Mulai nonton",
+            loading = busy,
+            onClick = onSolo,
+            leading = { Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White) },
             modifier = Modifier.fillMaxWidth(),
         )
     }

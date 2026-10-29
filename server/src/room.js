@@ -12,8 +12,10 @@ import { verifyPassword } from './auth.js';
  * They differ while the room waits for a member that is still buffering.
  */
 export class Room {
-  constructor({ id, password, hostToken, now = Date.now, stallTimeoutMs = 30_000 }) {
+  constructor({ id, password, hostToken, solo = false, now = Date.now, stallTimeoutMs = 30_000 }) {
     this.id = id;
+    /** Solo room ("nonton sendiri"): only its host can (re)join. */
+    this.solo = solo;
     this.password = password;
     this.hostToken = hostToken;
     this.now = now;

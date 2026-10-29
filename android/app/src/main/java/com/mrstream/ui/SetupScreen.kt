@@ -30,6 +30,7 @@ fun SetupScreen(
     serverUrl: String,
     displayName: String,
     accessCode: String,
+    defaultServerUrl: String,
     onSave: (serverUrl: String, name: String, accessCode: String) -> Unit,
 ) {
     var url by rememberSaveable { mutableStateOf(serverUrl) }
@@ -56,7 +57,12 @@ fun SetupScreen(
             value = url,
             onValueChange = { url = it },
             label = { Text("Alamat server") },
-            placeholder = { Text("nonton.mrstream.my.id") },
+            placeholder = { Text(defaultServerUrl.substringAfter("://").ifBlank { "nonton.mrstream.my.id" }) },
+            supportingText = if (defaultServerUrl.isNotBlank()) {
+                { Text("Kosongkan untuk memakai alamat bawaan: ${defaultServerUrl.substringAfter("://")}") }
+            } else {
+                null
+            },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             colors = fieldColors(),
@@ -84,7 +90,7 @@ fun SetupScreen(
         Spacer(Modifier.height(8.dp))
         GradientButton(
             text = "Simpan",
-            enabled = url.isNotBlank() && name.isNotBlank(),
+            enabled = (url.isNotBlank() || defaultServerUrl.isNotBlank()) && name.isNotBlank(),
             onClick = { onSave(url, name, code) },
             modifier = Modifier.fillMaxWidth(),
         )

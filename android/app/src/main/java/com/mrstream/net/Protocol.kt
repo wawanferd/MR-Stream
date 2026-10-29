@@ -112,7 +112,13 @@ data class LibraryResponse(
 data class LibraryError(val source: String, val message: String)
 
 sealed interface ServerEvent {
-    data class Joined(val roomId: String, val memberId: String, val isHost: Boolean, val hostToken: String?) : ServerEvent
+    data class Joined(
+        val roomId: String,
+        val memberId: String,
+        val isHost: Boolean,
+        val hostToken: String?,
+        val solo: Boolean,
+    ) : ServerEvent
     data class State(val state: RoomState) : ServerEvent
     data class MediaChanged(val media: Media?) : ServerEvent
     data class Members(val members: List<Member>) : ServerEvent
@@ -121,7 +127,13 @@ sealed interface ServerEvent {
 }
 
 @Serializable
-private data class JoinedDto(val roomId: String, val memberId: String, val isHost: Boolean, val hostToken: String? = null)
+private data class JoinedDto(
+    val roomId: String,
+    val memberId: String,
+    val isHost: Boolean,
+    val hostToken: String? = null,
+    val solo: Boolean = false,
+)
 
 @Serializable
 private data class StateDto(val state: RoomState)
@@ -144,7 +156,7 @@ fun parseServerEvent(text: String): ServerEvent? {
     return runCatching {
         when (type) {
             "joined" -> ProtocolJson.decodeFromJsonElement<JoinedDto>(obj).let {
-                ServerEvent.Joined(it.roomId, it.memberId, it.isHost, it.hostToken)
+                ServerEvent.Joined(it.roomId, it.memberId, it.isHost, it.hostToken, it.solo)
             }
             "state" -> ServerEvent.State(ProtocolJson.decodeFromJsonElement<StateDto>(obj).state)
             "media" -> ServerEvent.MediaChanged(ProtocolJson.decodeFromJsonElement<MediaDto>(obj).media)
