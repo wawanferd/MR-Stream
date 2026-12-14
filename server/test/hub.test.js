@@ -240,6 +240,49 @@ test('host shares a movie with a long subtitle list', async () => {
   host.close();
 });
 
+test('backup links, subtitle headers and the position reach the members', async () => {
+  const host = await connect();
+  host.send({ type: 'create', accessCode: config.accessCode, password: 'rahasia', name: 'Wawan' });
+  const { roomId } = await host.next('joined');
+  const guest = await connect();
+  guest.send({ type: 'join', roomId, password: 'rahasia', name: 'Teman' });
+  await guest.next('joined');
+
+  const url = 'https://a.example.com/film.mp4';
+  host.send({
+    type: 'shareMedia',
+    position: 90_000,
+    media: {
+      title: 'Banyak sumber', url, kind: 'progressive',
+      subtitles: [{ url: 'https://subs.example.com/id.srt', label: 'Indonesian', mimeType: 'application/x-subrip', headers: { Referer: 'https://a.example.com/', 'bad header': 'x' } }],
+      alternatives: [
+        { url: 'https://b.example.com/film.m3u8', kind: 'hls', name: 'B', headers: { Origin: 'https://b.example.com' }, referer: 'https://b.example.com/' },
+        { url: 'file:///etc/passwd', kind: 'hls' },
+        { url: 'https://c.example.com/x', kind: 'torrent' },
+      ],
+    },
+  });
+  const isShared = (m) => m.media?.title === 'Banyak sumber';
+  const first = (await guest.until('media', isShared)).media;
+  assert.deepEqual(first.alternatives, [
+    { url: 'https://b.example.com/film.m3u8', kind: 'hls', name: 'B', headers: { Origin: 'https://b.example.com' }, referer: 'https://b.example.com/' },
+  ]);
+  assert.deepEqual(first.subtitles[0].headers, { Referer: 'https://a.example.com/' });
+
+  assert.equal(hub.rooms.get(roomId).state().position, 90_000);
+
+  // Only the current movie can be topped up, and only by the host.
+  guest.send({ type: 'setAlternatives', url, alternatives: [] });
+  assert.equal((await guest.until('error', () => true)).code, 'not_host');
+  host.send({ type: 'setAlternatives', url: 'https://old.example.com/', alternatives: [] });
+  host.send({ type: 'setAlternatives', url, alternatives: [{ url: 'https://d.example.com/film.mp4', kind: 'progressive' }] });
+  const second = (await guest.until('media', isShared)).media;
+  assert.equal(second.id, first.id);
+  assert.deepEqual(second.alternatives.map((a) => a.url), ['https://d.example.com/film.mp4']);
+  host.close();
+  guest.close();
+});
+
 test('an oversized message only closes its own connection', async () => {
   const ws = new WebSocket(`ws://${base}/ws`);
   await new Promise((resolve) => ws.once('open', resolve));

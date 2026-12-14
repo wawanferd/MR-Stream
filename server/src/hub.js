@@ -7,6 +7,8 @@ const NAME_MAX = 32;
 const SHARED_URL_MAX = 8_192;
 const SHARED_HEADERS_MAX = 20;
 const SHARED_SUBTITLES_MAX = 30;
+const SHARED_ALTERNATIVES_MAX = 8;
+const SHARED_KINDS = ['progressive', 'hls', 'dash'];
 const SUBSOURCE_ID = /^[A-Za-z0-9_\-./]{1,300}$/;
 
 class ClientError extends Error {
@@ -63,10 +65,29 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
     return headers;
   }
 
+  /** Other links for the same movie, for members whose device cannot play the host's one. */
+  function cleanAlternatives(value) {
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, SHARED_ALTERNATIVES_MAX).flatMap((link) => {
+      try {
+        if (!SHARED_KINDS.includes(link?.kind)) return [];
+        return [{
+          url: httpUrl(link.url, 'Link video'),
+          kind: link.kind,
+          name: typeof link.name === 'string' ? link.name.slice(0, 100) : undefined,
+          headers: cleanHeaders(link.headers),
+          referer: typeof link.referer === 'string' && link.referer ? httpUrl(link.referer, 'Referer') : undefined,
+        }];
+      } catch {
+        return [];
+      }
+    });
+  }
+
   /** Everything here comes from a phone, so only known fields of sane size are passed on to the other members. */
   function cleanSharedMedia(media) {
     if (!media || typeof media !== 'object') throw new ClientError('bad_request', 'Data film tidak valid');
-    const kind = ['progressive', 'hls', 'dash'].includes(media.kind) ? media.kind : null;
+    const kind = SHARED_KINDS.includes(media.kind) ? media.kind : null;
     if (!kind) throw new ClientError('bad_request', 'Jenis video tidak didukung');
     const title = String(media.title ?? '').trim().slice(0, 200);
     if (!title) throw new ClientError('bad_request', 'Judul film kosong');
@@ -98,11 +119,13 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
             label: String(s.label ?? '').slice(0, 100) || 'Subtitle',
             language: typeof s.language === 'string' ? s.language.slice(0, 16) : undefined,
             mimeType: typeof s.mimeType === 'string' ? s.mimeType.slice(0, 64) : 'application/x-subrip',
+            headers: cleanHeaders(s.headers),
           }];
         } catch {
           return [];
         }
       }),
+      alternatives: cleanAlternatives(media.alternatives),
       source,
     };
   }
@@ -118,7 +141,7 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       mimeType: typeof choice.mimeType === 'string' ? choice.mimeType.slice(0, 64) : undefined,
     };
     if (typeof choice.subSourceId === 'string' && SUBSOURCE_ID.test(choice.subSourceId)) return { ...base, subSourceId: choice.subSourceId };
-    return { ...base, url: httpUrl(choice.url, 'Subtitle') };
+    return { ...base, url: httpUrl(choice.url, 'Subtitle'), headers: cleanHeaders(choice.headers) };
   }
 
   function guard(ip) {
@@ -266,11 +289,26 @@ export function createHub({ config, library, now = Date.now, limiter = new Failu
       const { room, member } = ctx;
       if (!member.isHost) throw new ClientError('not_host', 'Hanya host yang bisa memilih film');
       const shared = cleanSharedMedia(msg.media);
-      room.setMedia({ id: `shared:${randomToken().slice(0, 12)}`, title: shared.title, durationMs: shared.durationMs, shared });
+      room.setMedia({ id: `shared:${randomToken().slice(0, 12)}`, title: shared.title, durationMs: shared.durationMs, shared }, Number(msg.position));
       console.log(`[room ${room.id}] host shared "${shared.title}"`);
       room.broadcastMembers();
       room.broadcastState();
       for (const m of room.members.values()) sendMedia(room, m);
+    },
+
+    /** Links the host's app found after it already shared the movie. */
+    setAlternatives(ctx, msg) {
+      const { room, member } = ctx;
+      if (!member.isHost) throw new ClientError('not_host', 'Hanya host yang bisa memilih film');
+      const shared = room.media?.shared;
+      if (!shared || shared.url !== msg.url) return;
+      shared.alternatives = cleanAlternatives(msg.alternatives);
+      for (const m of room.members.values()) {
+        if (m.isHost) continue;
+        sendMedia(room, m);
+        // Older apps forget the host's subtitle with every media message.
+        m.send({ type: 'subtitle', ...room.subtitle });
+      }
     },
 
     /** The host reports its subtitle; with `forced`, every member uses it too. */

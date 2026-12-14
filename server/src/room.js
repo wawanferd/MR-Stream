@@ -91,7 +91,8 @@ export class Room {
     });
   }
 
-  setMedia(media) {
+  /** `position` keeps the room's place when the host only switches to another source of the same movie. */
+  setMedia(media, position = 0) {
     this.mediaVersion += 1;
     this.update(() => {
       this.media = media;
@@ -101,7 +102,7 @@ export class Room {
         m.buffering = true;
         m.bufferingSince = this.now();
       }
-      return 0;
+      return Number.isFinite(position) && position > 0 ? position : 0;
     });
   }
 
