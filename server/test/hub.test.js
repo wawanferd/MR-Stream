@@ -226,6 +226,29 @@ test('host shares a link from its own extension', async () => {
   guest.close();
 });
 
+test('host shares a movie with a long subtitle list', async () => {
+  const host = await connect();
+  host.send({ type: 'create', accessCode: config.accessCode, password: 'rahasia', name: 'Wawan' });
+  await host.next('joined');
+
+  const subtitles = Array.from({ length: 100 }, (_, i) => ({
+    url: `https://subs.example.com/${i}.vtt?token=${'a'.repeat(500)}`, label: `Indonesian ${i}`, mimeType: 'text/vtt',
+  }));
+  host.send({ type: 'shareMedia', media: { title: 'Banyak subtitle', url: 'https://cdn.example.com/a.mp4', kind: 'progressive', subtitles } });
+  const got = (await host.until('media', (m) => m.media?.title === 'Banyak subtitle')).media;
+  assert.equal(got.subtitles.length, 30);
+  host.close();
+});
+
+test('an oversized message only closes its own connection', async () => {
+  const ws = new WebSocket(`ws://${base}/ws`);
+  await new Promise((resolve) => ws.once('open', resolve));
+  const closed = new Promise((resolve) => ws.once('close', resolve));
+  ws.send('x'.repeat(1024 * 1024));
+  assert.equal(await closed, 1009);
+  assert.equal((await fetch(`http://${base}/api/health`)).status, 200);
+});
+
 test('host can make every member use its subtitle', async () => {
   const host = await connect();
   host.send({ type: 'create', accessCode: config.accessCode, password: 'rahasia', name: 'Wawan' });

@@ -8,6 +8,9 @@ import { createHub } from './hub.js';
 import { ExtensionManager } from './extensions/manager.js';
 import { createLibrary } from './library.js';
 
+/** Room for a shared movie with dozens of subtitles, each with a long signed link. */
+const MAX_MESSAGE_BYTES = 256 * 1024;
+
 function sendJson(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -133,7 +136,7 @@ export function createServer({ config, library, extensions = null, now = Date.no
     return sendJson(res, 200, await handler());
   }
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
   server.on('upgrade', (req, socket, head) => {
     if (new URL(req.url ?? '/', 'http://localhost').pathname !== '/ws') {
       socket.destroy();
@@ -142,6 +145,8 @@ export function createServer({ config, library, extensions = null, now = Date.no
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.isAlive = true;
       ws.on('pong', () => (ws.isAlive = true));
+      // ws closes the socket itself; without a listener the error would end the whole process.
+      ws.on('error', (err) => console.error('websocket error:', err.message));
       hub.handleConnection(ws, req);
     });
   });
